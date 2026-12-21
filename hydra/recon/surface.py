@@ -7,6 +7,8 @@ It will grow (crawling, parameter discovery) without changing its interface.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from hydra.core.events import EventBus
@@ -17,14 +19,16 @@ _COMMON_PATHS = ("/", "/robots.txt", "/api", "/login", "/admin")
 
 
 async def map_surface(target: Target, bus: EventBus, client: httpx.AsyncClient) -> list[str]:
-    """Probe common paths and return the ones that responded."""
+    """Probe common paths concurrently and return the ones that responded."""
 
     await bus.emit("recon.surface.started", f"mapping surface of {target.location}")
-    found: list[str] = []
-    for path in _COMMON_PATHS:
-        if await _path_exists(target.location, path, client):
-            found.append(path)
-            await bus.emit("recon.surface.path", f"found {path}", path=path)
+
+    exists = await asyncio.gather(
+        *(_path_exists(target.location, path, client) for path in _COMMON_PATHS)
+    )
+    found = [path for path, responded in zip(_COMMON_PATHS, exists, strict=True) if responded]
+    for path in found:
+        await bus.emit("recon.surface.path", f"found {path}", path=path)
 
     await bus.emit(
         "recon.surface.done",

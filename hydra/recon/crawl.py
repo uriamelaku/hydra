@@ -8,6 +8,7 @@ causes side effects on the target.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -19,6 +20,10 @@ from hydra.core.models import Target
 
 # How many pages to fetch at most. Keeps recon fast and bounded.
 _MAX_PAGES = 25
+
+# How many pages to fetch at once. Bounds concurrency so a page with many
+# links can't open an unbounded number of connections to the target.
+_MAX_CONCURRENT_REQUESTS = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,45 +83,59 @@ class _PageLinks(HTMLParser):
 
 
 async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> CrawlResult:
-    """Breadth-first crawl of the target, same-origin, bounded in page count."""
+    """Breadth-first crawl of the target, same-origin, bounded in page count.
+
+    Fetches each BFS level's pages concurrently (bounded by a semaphore)
+    rather than one at a time, so a target with many pages crawls in a few
+    round trips instead of one request per page.
+    """
 
     await bus.emit("recon.crawl.started", f"crawling {target.location}")
 
     origin = _origin_of(target.location)
-    queue = [target.location]
+    frontier = [target.location]
     visited: set[str] = set()
     result = CrawlResult()
     query_params: set[str] = set()
+    semaphore = asyncio.Semaphore(_MAX_CONCURRENT_REQUESTS)
 
-    while queue and len(visited) < _MAX_PAGES:
-        url = queue.pop(0)
-        if url in visited:
-            continue
-        visited.add(url)
+    while frontier and len(visited) < _MAX_PAGES:
+        budget = _MAX_PAGES - len(visited)
+        batch = [url for url in dict.fromkeys(frontier) if url not in visited][:budget]
+        if not batch:
+            break
+        visited.update(batch)
 
-        page = await _fetch_html(url, client)
-        if page is None:
-            continue
+        pages = await asyncio.gather(
+            *(_fetch_html_limited(url, client, semaphore) for url in batch)
+        )
 
-        path = _path_of(url)
-        if path not in result.paths:
-            result.paths.append(path)
-
-        links = _PageLinks()
-        links.feed(page)
-
-        for href in links.links:
-            absolute = urljoin(url, href)
-            if _origin_of(absolute) != origin:
+        next_frontier: list[str] = []
+        for url, page in zip(batch, pages, strict=True):
+            if page is None:
                 continue
-            query_params.update(_query_param_names(absolute))
-            clean = absolute.split("#", 1)[0]
-            if clean not in visited:
-                queue.append(clean)
 
-        for form in links.forms:
-            result.forms.append(form)
-            query_params.update(form.field_names)
+            path = _path_of(url)
+            if path not in result.paths:
+                result.paths.append(path)
+
+            links = _PageLinks()
+            links.feed(page)
+
+            for href in links.links:
+                absolute = urljoin(url, href)
+                if _origin_of(absolute) != origin:
+                    continue
+                query_params.update(_query_param_names(absolute))
+                clean = absolute.split("#", 1)[0]
+                if clean not in visited:
+                    next_frontier.append(clean)
+
+            for form in links.forms:
+                result.forms.append(form)
+                query_params.update(form.field_names)
+
+        frontier = next_frontier
 
     result.query_params = sorted(query_params)
     await bus.emit(
@@ -130,13 +149,16 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
     return result
 
 
-async def _fetch_html(url: str, client: httpx.AsyncClient) -> str | None:
-    """Fetch a URL and return its body if it looks like HTML, else None."""
+async def _fetch_html_limited(
+    url: str, client: httpx.AsyncClient, semaphore: asyncio.Semaphore
+) -> str | None:
+    """Fetch a URL under the concurrency limit; return its body if it's HTML."""
 
-    try:
-        response = await client.get(url)
-    except httpx.HTTPError:
-        return None
+    async with semaphore:
+        try:
+            response = await client.get(url)
+        except httpx.HTTPError:
+            return None
     content_type = response.headers.get("content-type", "")
     if response.status_code != httpx.codes.OK or "html" not in content_type:
         return None

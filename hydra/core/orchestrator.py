@@ -18,6 +18,7 @@ from hydra.attackers.base import Attacker
 from hydra.attackers.source_secrets import scan_for_secrets
 from hydra.chaining import Chainer
 from hydra.core.config import Settings
+from hydra.core.dedup import dedupe_by_check
 from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding, Target, TargetKind
 from hydra.core.scope import check_target
@@ -87,7 +88,7 @@ class Orchestrator:
 
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, follow_redirects=True) as client:
             recon = await self._run_recon(target, client)
-            candidates = await self._run_heads(target, recon, client)
+            candidates = dedupe_by_check(await self._run_heads(target, recon, client))
             return await Verifier(self._bus).verify(target, candidates, client)
 
     async def _run_source_pipeline(self, target: Target) -> list[Finding]:
@@ -99,7 +100,7 @@ class Orchestrator:
         """
 
         recon = await scan_directory(target, self._bus)
-        candidates = await scan_for_secrets(recon, self._bus)
+        candidates = dedupe_by_check(await scan_for_secrets(recon, self._bus))
         async with httpx.AsyncClient() as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
@@ -111,7 +112,7 @@ class Orchestrator:
         """
 
         recon = await inspect_apk(target, self._bus)
-        candidates = await scan_apk_exposure(recon, target.location, self._bus)
+        candidates = dedupe_by_check(await scan_apk_exposure(recon, target.location, self._bus))
         async with httpx.AsyncClient() as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
