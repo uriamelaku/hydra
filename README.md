@@ -9,12 +9,9 @@ deterministically, for source/APK targets), verifies every finding by
 re-running it, chains related findings into real attack narratives, and hands
 you a report.
 
-```
-Found 7/7 planted vulnerabilities, 0 false positives, in 0.1s.
-```
-
-That number comes from `evals/score.py` running against the vulnerable demo
-app bundled in this repo — see [Evals](#evals) below.
+Detection quality is measured by `evals/score.py` against the vulnerable demo
+app bundled in this repo — see [Evals](#evals) below, including what the
+default mock-mode score does and does not prove.
 
 ## Why
 
@@ -216,7 +213,17 @@ Found 7/7 planted vulnerabilities:
 Run time: 0.1s
 ```
 
-This is the measurement that proves the tool works, not just a demo.
+A finding counts for a planted bug only if it comes from the right head **and**
+its reproducible proof points at the planted location (`match` in
+[`planted.yaml`](evals/planted.yaml)). The command exits non-zero when anything
+is missed, so CI can gate on it.
+
+**Read the mode before quoting the number.** With the default `HYDRA_LLM=mock`
+the model's answers are scripted for this exact demo app, so 7/7 only proves the
+pipeline is wired end to end — the script prints a note saying so. Detection
+quality is the score with a real provider (`HYDRA_LLM=openai` or `anthropic`).
+Every report also states which mode produced it, and mock-mode reports carry a
+red "DEMO MODE" banner.
 
 ## Project layout
 
