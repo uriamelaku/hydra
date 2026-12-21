@@ -1,28 +1,38 @@
 # The known vulnerabilities planted in demo/vulnerable_app.py.
 #
 # evals/score.py compares a run's verified findings against this list and
-# reports found / missed / extra, by matching on `head` (each planted bug
-# belongs to exactly one attack head in this simple demo app).
+# reports found / missed / extra. A finding matches a planted bug only if it
+# came from the same `head` AND its reproducible proof points at the planted
+# location: `match` must appear in the proof's request path or in the header
+# it proves missing. Matching on the head alone would credit any finding from
+# that head, even one about a different bug.
 
 planted:
   - id: p1
     head: auth
     description: broken access control on /api/users/{id}
+    match: /api/users/
   - id: p2
     head: injection
     description: SQL injection in /api/search
+    match: /api/search
   - id: p3
     head: data_exposure
     description: publicly readable /config.json
+    match: /config.json
   - id: p4
     head: secrets
     description: hardcoded API key in /static/app.js
+    match: /static/app.js
   - id: p5
     head: business_logic
     description: negative-amount transfer accepted
+    match: /api/transfer
   - id: p6
     head: csrf
     description: account email change accepted with no anti-CSRF token
+    match: /api/account/email
   - id: p7
     head: security_headers
     description: no hardening headers (CSP, HSTS, X-Frame-Options, etc.) are ever set
+    match: content-security-policy
