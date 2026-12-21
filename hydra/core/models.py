@@ -22,6 +22,27 @@ class Severity(StrEnum):
     CRITICAL = "critical"
 
 
+# Severities from most to least serious. A plain StrEnum has no intrinsic
+# order, so anything that needs to rank by severity (the report's summary,
+# the chainer's ranking) shares this one list instead of each defining its own.
+SEVERITY_ORDER: list[Severity] = [
+    Severity.CRITICAL,
+    Severity.HIGH,
+    Severity.MEDIUM,
+    Severity.LOW,
+    Severity.INFO,
+]
+
+
+def severity_rank(severity: Severity) -> int:
+    """Return how serious `severity` is, higher meaning more serious.
+
+    Useful as a sort key (descending) or to add up a chain's severities.
+    """
+
+    return len(SEVERITY_ORDER) - SEVERITY_ORDER.index(severity)
+
+
 class TargetKind(StrEnum):
     """The kind of system under test. Each kind has its own target adapter."""
 

@@ -325,8 +325,13 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
   follow, self-correcting with retried feedback before only then logging a warning.
 - ✅ A versioned prompt registry, token/cost accounting, and an opt-in response cache —
   the production-plumbing layer around the model, not the attack logic itself.
-- Still open: richer chaining and a public "break-the-clock" leaderboard (optional, fun);
-  a real external messy target, and a real (non-mock) model run against each provider.
+- ✅ Richer chaining: the model is given each finding's severity and a short evidence
+  snippet (not just its title) to actually reason about how one finding enables another;
+  chains are ranked by combined severity and deduped when the model proposes the same
+  finding set twice. `SEVERITY_ORDER` is now one shared constant (`core/models.py`),
+  not duplicated between the report and the chainer.
+- Still open: a public "break-the-clock" leaderboard (optional, fun); a real external
+  messy target; and a real (non-mock) model run against each provider.
 
 ---
 

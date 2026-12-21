@@ -246,7 +246,7 @@ mypy hydra evals                # strict type-checking
 
 ## Roadmap
 
-- Deeper chaining and a public attack-clock leaderboard
+- A public attack-clock leaderboard (optional, fun)
 - Smoke-test the APK pipeline against a real compiled `.apk`, and the web
   pipeline against a real external target (e.g. OWASP Juice Shop), not just
   the bundled demo app

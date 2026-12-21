@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from hydra.chaining import Chainer
+from hydra.chaining.chainer import severity_score
 from hydra.core.events import Event, EventBus
-from hydra.core.models import Finding, Severity
+from hydra.core.models import Chain, Finding, Severity
 from hydra.llm.mock_client import MockClient
 
 
-def _finding(finding_id: str, title: str) -> Finding:
+def _finding(
+    finding_id: str, title: str, severity: Severity = Severity.HIGH, evidence: str = ""
+) -> Finding:
     return Finding(
-        id=finding_id, title=title, severity=Severity.HIGH, head="h", evidence="", proof=""
+        id=finding_id, title=title, severity=severity, head="h", evidence=evidence, proof=""
     )
 
 
@@ -54,3 +57,68 @@ async def test_null_chains_key_does_not_crash() -> None:
     warnings = [event for event in events if event.kind == "chain.schema_warning"]
     assert len(warnings) == 1
     assert "chains" in warnings[0].data["errors"][0]
+
+
+def test_prompt_gives_the_model_severity_and_evidence_per_finding() -> None:
+    """A model asked to chain by title alone has nothing to reason over but wording."""
+
+    findings = [_finding("a-1", "leak", Severity.CRITICAL, evidence="dumped the users table")]
+
+    prompt = Chainer(EventBus())._prompt(findings)
+
+    assert "[critical]" in prompt
+    assert "dumped the users table" in prompt
+
+
+async def test_chains_are_ranked_by_combined_severity_descending() -> None:
+    findings = [
+        _finding("low-1", "x", Severity.LOW),
+        _finding("low-2", "y", Severity.LOW),
+        _finding("crit-1", "z", Severity.CRITICAL),
+        _finding("crit-2", "w", Severity.CRITICAL),
+    ]
+    # Scripted out of order: the weak chain is listed first.
+    scripts = {
+        "combine": {
+            "chains": [
+                {"narrative": "weak", "finding_ids": ["low-1", "low-2"]},
+                {"narrative": "severe", "finding_ids": ["crit-1", "crit-2"]},
+            ]
+        }
+    }
+
+    chains = await Chainer(EventBus()).chain(findings, MockClient(scripts))
+
+    assert [c.narrative for c in chains] == ["severe", "weak"]
+    assert severity_score(chains[0]) > severity_score(chains[1])
+
+
+async def test_duplicate_finding_sets_are_deduped() -> None:
+    findings = [_finding("a-1", "x"), _finding("b-1", "y")]
+    scripts = {
+        "combine": {
+            "chains": [
+                {"narrative": "first wording", "finding_ids": ["a-1", "b-1"]},
+                {"narrative": "same pair, reworded", "finding_ids": ["b-1", "a-1"]},
+            ]
+        }
+    }
+
+    chains = await Chainer(EventBus()).chain(findings, MockClient(scripts))
+
+    assert len(chains) == 1
+    assert chains[0].narrative == "first wording"
+
+
+def test_severity_score_sums_member_ranks() -> None:
+    chain = Chain(
+        narrative="n",
+        findings=[_finding("a-1", "x", Severity.HIGH), _finding("b-1", "y", Severity.LOW)],
+    )
+
+    assert severity_score(chain) > 0
+    weaker = Chain(
+        narrative="n",
+        findings=[_finding("c-1", "x", Severity.INFO), _finding("d-1", "y", Severity.INFO)],
+    )
+    assert severity_score(chain) > severity_score(weaker)
