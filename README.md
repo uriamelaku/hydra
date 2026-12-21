@@ -118,7 +118,7 @@ allow:
 
 ## Target types
 
-Hydra currently supports two target kinds:
+Hydra currently supports three target kinds:
 
 - **`web`** (default) — a running web app / API, attacked by the six LLM
   heads below.
@@ -127,14 +127,28 @@ Hydra currently supports two target kinds:
   Stripe-style keys, private key blocks, Slack tokens, generic API key
   assignments). Its proof is re-reading the file to confirm the secret is
   still there.
+- **`apk`** — an Android APK, inspected by a **deterministic** manifest/
+  permission head via [androguard](https://github.com/androguard/androguard)
+  (pure Python, no Android SDK/decompiler/emulator needed): `debuggable`,
+  `allowBackup`, cleartext traffic, exported components with no permission
+  guard, and a short list of sensitive requested permissions. Its proof is
+  re-parsing the manifest and confirming the same condition still holds.
+  The manifest-parsing logic is covered by unit tests built against a
+  hand-written manifest tree (`tests/test_apk_exposure.py`); it hasn't yet
+  been smoke-tested against a real compiled `.apk` in this environment,
+  since building or fetching one needs Android build tooling or network
+  access this sandbox doesn't have.
 
 ```bash
 python -m demo.generate_vulnerable_source   # writes a local, gitignored fixture with fake secrets
 python -m hydra.main --target demo/vulnerable_source --kind source
+
+python -m hydra.main --target /path/to/app.apk --kind apk
 ```
 
-(The fixture is generated, not committed, on purpose: a file with secret-shaped
-strings — even fake demo ones — gets rejected by GitHub's push protection.)
+(The source-directory fixture is generated, not committed, on purpose: a file
+with secret-shaped strings — even fake demo ones — gets rejected by GitHub's
+push protection.)
 
 ## The heads
 

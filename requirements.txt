@@ -6,6 +6,9 @@ rich>=13.7           # the terminal view
 fastapi>=0.115       # the dashboard server
 uvicorn>=0.30        # ASGI server for the dashboard
 websockets>=12.0     # live event stream to the dashboard
+androguard>=4.1       # pure-Python APK manifest/permission parsing (only imported inside
+                     # hydra/recon/apk.py and hydra/attackers/apk_exposure.py)
+lxml>=5.0            # manifest tree type; also used directly in APK exposure tests
 
 # dev
 pytest>=8.0

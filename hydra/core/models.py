@@ -72,9 +72,22 @@ class FileCheck:
     pattern: str
 
 
+@dataclass(frozen=True, slots=True)
+class ApkCheck:
+    """A reproducible proof for an APK-target finding.
+
+    The verifier re-parses the APK's manifest and permissions and confirms
+    the named condition (e.g. "debuggable", "exported:activity:.MainActivity")
+    still holds, via `hydra.attackers.apk_exposure.condition_holds`.
+    """
+
+    apk_path: str
+    condition_id: str
+
+
 #: Every kind of proof a Finding can carry. New target kinds add a new member
 #: here and a matching branch in the verifier, nothing else.
-Check = ProofCheck | FileCheck
+Check = ProofCheck | FileCheck | ApkCheck
 
 
 @dataclass(slots=True)

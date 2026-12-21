@@ -22,5 +22,5 @@ strict = true
 # openai is an optional runtime dependency, imported only inside hydra/llm when
 # the OpenAI model is selected. Allow its import without installed stubs.
 [[tool.mypy.overrides]]
-module = ["openai", "openai.*"]
+module = ["openai", "openai.*", "androguard", "androguard.*"]
 ignore_missing_imports = true

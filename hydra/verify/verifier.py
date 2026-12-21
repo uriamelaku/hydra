@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 
 from hydra.core.events import EventBus
-from hydra.core.models import FileCheck, Finding, ProofCheck, Target
+from hydra.core.models import ApkCheck, FileCheck, Finding, ProofCheck, Target
 
 
 class Verifier:
@@ -60,6 +60,8 @@ class Verifier:
             return False
         if isinstance(check, FileCheck):
             return _file_still_matches(check)
+        if isinstance(check, ApkCheck):
+            return _apk_condition_still_holds(check)
         return await self._http_still_matches(target, check, client)
 
     async def _http_still_matches(
@@ -97,3 +99,17 @@ def _file_still_matches(check: FileCheck) -> bool:
     except OSError:
         return False
     return re.search(check.pattern, text) is not None
+
+
+def _apk_condition_still_holds(check: ApkCheck) -> bool:
+    """Re-parse the APK from scratch and confirm the condition still holds."""
+
+    from hydra.attackers.apk_exposure import condition_holds
+    from hydra.recon.apk import inspect_apk_sync
+
+    try:
+        recon = inspect_apk_sync(check.apk_path)
+    except Exception:
+        # A malformed or missing APK simply means the finding no longer reproduces.
+        return False
+    return condition_holds(recon, check.condition_id)
