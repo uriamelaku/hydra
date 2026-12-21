@@ -40,7 +40,7 @@ def _client_with_fake_create(create_mock: AsyncMock) -> OpenAIClient:
 
 @pytest.fixture(autouse=True)
 def _no_real_sleep():
-    with patch("hydra.llm.openai_client.asyncio.sleep", new=AsyncMock()):
+    with patch("hydra.llm.retry.sleep", new=AsyncMock()):
         yield
 
 

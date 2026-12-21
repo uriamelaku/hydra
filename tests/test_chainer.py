@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from hydra.chaining import Chainer
-from hydra.core.events import EventBus
+from hydra.core.events import Event, EventBus
 from hydra.core.models import Finding, Severity
 from hydra.llm.mock_client import MockClient
 
@@ -43,7 +43,14 @@ async def test_null_chains_key_does_not_crash() -> None:
 
     findings = [_finding("a-1", "x"), _finding("b-1", "y")]
     scripts = {"combine": {"chains": None}}
+    bus = EventBus()
+    events: list[Event] = []
+    bus.subscribe(events.append)
 
-    chains = await Chainer(EventBus()).chain(findings, MockClient(scripts))
+    chains = await Chainer(bus).chain(findings, MockClient(scripts))
 
     assert chains == []
+    # The schema validator should surface this, not just the defensive coercion.
+    warnings = [event for event in events if event.kind == "chain.schema_warning"]
+    assert len(warnings) == 1
+    assert "chains" in warnings[0].data["errors"][0]

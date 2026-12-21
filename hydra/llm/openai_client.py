@@ -9,17 +9,30 @@ it can't help.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any
 
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
+
 from hydra.llm.client import LLMClient
+from hydra.llm.retry import with_retry
 
 # How long to wait for one completion before giving up.
 _REQUEST_TIMEOUT_SECONDS = 30.0
 
 # How many times to try a request that fails with a transient error.
 _MAX_ATTEMPTS = 3
+
+# Failures worth retrying: the connection or the model itself is flaky, not
+# our request. A bad key or a malformed request (not in this tuple) retrying
+# can't fix, so those propagate immediately instead.
+_TRANSIENT_ERRORS = (APIConnectionError, APITimeoutError, RateLimitError, InternalServerError)
 
 
 class LLMRequestError(Exception):
@@ -35,9 +48,6 @@ class OpenAIClient(LLMClient):
         if not api_key:
             raise ValueError("OPENAI_API_KEY is required to use the OpenAI model")
 
-        # Imported here so the dependency is only needed when this layer is used.
-        from openai import AsyncOpenAI
-
         self._model = model
         self._client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds)
 
@@ -50,46 +60,27 @@ class OpenAIClient(LLMClient):
     ) -> dict[str, Any]:
         """Run one completion in JSON mode and return the parsed object."""
 
-        content = await self._request_with_retry(system, user, schema)
+        try:
+            content = await self._request(system, user, schema)
+        except _TRANSIENT_ERRORS as error:
+            raise LLMRequestError(
+                f"model request failed after {_MAX_ATTEMPTS} attempts: {error}"
+            ) from error
         return _parse_json(content)
 
-    async def _request_with_retry(self, system: str, user: str, schema: dict[str, Any]) -> str:
-        """Call the API, retrying transient failures with exponential backoff."""
+    @with_retry(max_attempts=_MAX_ATTEMPTS, retryable_exceptions=_TRANSIENT_ERRORS)
+    async def _request(self, system: str, user: str, schema: dict[str, Any]) -> str:
+        """Call the API once; the decorator retries transient failures."""
 
-        from openai import (
-            APIConnectionError,
-            APITimeoutError,
-            InternalServerError,
-            RateLimitError,
+        response = await self._client.chat.completions.create(
+            model=self._model,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": _with_schema(user, schema)},
+            ],
         )
-
-        transient_errors = (
-            APIConnectionError,
-            APITimeoutError,
-            RateLimitError,
-            InternalServerError,
-        )
-
-        last_error: Exception | None = None
-        for attempt in range(_MAX_ATTEMPTS):
-            try:
-                response = await self._client.chat.completions.create(
-                    model=self._model,
-                    response_format={"type": "json_object"},
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": _with_schema(user, schema)},
-                    ],
-                )
-                return response.choices[0].message.content or "{}"
-            except transient_errors as error:
-                last_error = error
-                if attempt < _MAX_ATTEMPTS - 1:
-                    await asyncio.sleep(2**attempt)
-
-        raise LLMRequestError(
-            f"model request failed after {_MAX_ATTEMPTS} attempts: {last_error}"
-        ) from last_error
+        return response.choices[0].message.content or "{}"
 
 
 def _with_schema(user: str, schema: dict[str, Any]) -> str:

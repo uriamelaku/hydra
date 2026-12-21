@@ -127,6 +127,9 @@ hydra/
 │   ├── llm/                    # the model layer (swappable)
 │   │   ├── client.py           # abstract LLMClient interface
 │   │   ├── openai_client.py    # OpenAI implementation
+│   │   ├── anthropic_client.py # Anthropic implementation (same interface, same tests)
+│   │   ├── retry.py            # the shared retry-on-transient-error decorator
+│   │   ├── schema_validator.py # checks a response against the JSON Schema it was given
 │   │   └── mock_client.py      # scripted client for demos & tests (no API cost)
 │   │
 │   ├── recon/                  # discovery
@@ -217,11 +220,21 @@ free text. This is both cleaner and a core AI-engineering skill to show off.
 ## 6. The LLM layer
 
 - `LLMClient` is an abstract interface with one main method, roughly
-  `async complete(system, messages, schema) -> dict`.
-- `OpenAIClient` implements it against the OpenAI API, using the configured model.
+  `async complete(*, system, user, schema) -> dict`.
+- `OpenAIClient` and `AnthropicClient` both implement it, each against its own API and
+  each importing only its own SDK — proving the "swappable" claim with two real
+  providers, not just a hypothetical second implementation.
+- Both providers share one `with_retry` decorator (`llm/retry.py`): retry a transient
+  failure (timeout, rate limit, flaky connection) with backoff; let a permanent one
+  (bad key, bad request) through immediately, since retrying it can't help.
 - `MockClient` returns scripted responses for a known demo target — this lets the whole
   pipeline and both UIs run with **zero API cost**, which is how we develop and test.
-- Swapping the model is a one-line config change. No attack code imports OpenAI directly.
+- Swapping the model is a one-line config change (`HYDRA_LLM=openai` or `anthropic`).
+  No attack code imports either SDK directly.
+- `llm/schema_validator.py` checks a response against the real JSON Schema it was given,
+  so a head or the chainer can log exactly where the model drifted from the contract
+  (`head.schema_warning` / `chain.schema_warning` on the bus) instead of only coercing
+  each field defensively and staying silent about it.
 
 ---
 
@@ -288,22 +301,24 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ Source-directory target (deterministic hardcoded-secret scanning, no LLM call).
 - ✅ CI integration: ruff + mypy + pytest + evals on every push.
 - ✅ Real crawling + parameter/form discovery, dedup across heads, bounded concurrency,
-  a hardened OpenAI client (timeout + retry-on-transient-error).
+  hardened OpenAI and Anthropic clients (shared timeout + retry-on-transient-error).
+- ✅ Validate the model's structured output against the real schema it was asked to
+  follow, logging exactly where it drifted, instead of only coercing it defensively.
 - Still open: richer chaining and a public "break-the-clock" leaderboard (optional, fun);
-  validating the model's structured output against its schema instead of only coercing
-  it defensively; a real external messy target, and a real (non-mock) model run.
+  a real external messy target, and a real (non-mock) model run against each provider.
 
 ---
 
 ## 11. Tech stack
 
 - **Python 3.12**, `asyncio` throughout.
-- **openai** — the model.
+- **openai** and **anthropic** — the two interchangeable model providers.
+- **jsonschema** — validates a model's structured response against its real schema.
 - **httpx** — async HTTP against web targets.
 - **FastAPI** + **uvicorn** + **websockets** — the dashboard.
-- **dataclasses** — settings and all shared models (no pydantic: the project turned out
-  not to need runtime schema validation heavier than the plain coercion in
-  `attackers/base.py`, so it stayed with the standard library).
+- **dataclasses** — settings and all shared models (no pydantic: `jsonschema` already
+  covers the one place runtime validation earns its keep — the model's own output —
+  so a second, heavier validation layer over our own dataclasses wasn't needed).
 - **rich** — the terminal view.
 - **pyyaml** — the scope file.
 - Dev: **pytest**, **ruff** (lint + format), **mypy** (types).

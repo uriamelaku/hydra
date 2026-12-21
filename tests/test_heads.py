@@ -7,7 +7,7 @@ import pytest
 
 from hydra.attackers import default_heads
 from hydra.attackers.base import Attacker, LLMAttacker
-from hydra.core.events import EventBus
+from hydra.core.events import Event, EventBus
 from hydra.core.models import Target, TargetKind
 from hydra.llm.mock_client import MockClient
 from hydra.llm.mock_scripts import DEMO_SCRIPTS
@@ -51,9 +51,15 @@ async def test_null_findings_key_does_not_crash() -> None:
     """A model answering {"findings": null} must not raise TypeError on iteration."""
 
     llm = MockClient(scripts={"null": {"findings": None}})
+    bus = EventBus()
+    events: list[Event] = []
+    bus.subscribe(events.append)
+
     async with httpx.AsyncClient() as client:
-        findings = await _NullFindingsHead().run(
-            _TARGET, _recon(reachable=True), EventBus(), llm, client
-        )
+        findings = await _NullFindingsHead().run(_TARGET, _recon(reachable=True), bus, llm, client)
 
     assert findings == []
+    # The schema validator should surface this, not just the defensive coercion.
+    warnings = [event for event in events if event.kind == "head.schema_warning"]
+    assert len(warnings) == 1
+    assert "findings" in warnings[0].data["errors"][0]

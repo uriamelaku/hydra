@@ -13,8 +13,26 @@ from typing import Any
 from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding
 from hydra.llm.client import LLMClient
+from hydra.llm.schema_validator import validate
 
-_SCHEMA: dict[str, Any] = {"chains": [{"narrative": "string", "finding_ids": ["string"]}]}
+# A real JSON Schema, both sent to the model and used to check its answer.
+_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "chains": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "narrative": {"type": "string"},
+                    "finding_ids": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["narrative", "finding_ids"],
+            },
+        }
+    },
+    "required": ["chains"],
+}
 
 _SYSTEM = (
     "You are a security analyst. You combine individual, already-verified "
@@ -39,6 +57,13 @@ class Chainer:
 
         await self._bus.emit("chain.started", f"chaining {len(findings)} finding(s)")
         response = await llm.complete(system=_SYSTEM, user=self._prompt(findings), schema=_SCHEMA)
+        schema_errors = validate(response, _SCHEMA)
+        if schema_errors:
+            await self._bus.emit(
+                "chain.schema_warning",
+                f"response did not match schema: {'; '.join(schema_errors)}",
+                errors=schema_errors,
+            )
 
         by_id = {finding.id: finding for finding in findings}
         chains = [

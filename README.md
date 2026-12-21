@@ -32,8 +32,10 @@ Most scanners run a fixed checklist and dump raw output. Hydra is different:
   nothing in the report is unverified.
 - **Resilient.** The two non-LLM target kinds (source, APK) never call a
   model at all — they're plain deterministic logic. The LLM path itself
-  retries transient API failures with backoff and tolerates a model that
-  answers slightly malformed JSON, instead of crashing the run.
+  retries transient API failures with backoff, validates every response
+  against the real JSON Schema it was asked to follow (logging a warning
+  rather than crashing on drift), and tolerates a model that answers
+  slightly malformed JSON instead of killing the run.
 - **Safe by design.** A hard scope gate means Hydra physically refuses to
   attack anything not explicitly authorized. Local targets only, by default.
 
@@ -108,15 +110,16 @@ python -m hydra.main --target http://localhost:3000 --dashboard
 Juice Shop is already covered by the local-only scope gate (it runs on
 `localhost`), so no change to `targets.yaml` is needed.
 
-To use the real OpenAI model instead of the free mock, set in `.env`:
+To use a real model instead of the free mock, set in `.env`:
 
 ```
-HYDRA_LLM=openai
-HYDRA_MODEL=gpt-4o
-OPENAI_API_KEY=sk-...
+HYDRA_LLM=openai          # or: anthropic
+HYDRA_MODEL=gpt-4o        # or: claude-sonnet-4-6
+OPENAI_API_KEY=sk-...     # or: ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-Swapping models is a one-line config change — see [`hydra/llm/`](hydra/llm).
+Swapping models is a one-line config change, proven by two independent
+providers behind the same `LLMClient` interface — see [`hydra/llm/`](hydra/llm).
 
 ## Safety: the scope gate
 
@@ -215,7 +218,8 @@ This is the measurement that proves the tool works, not just a demo.
 ```
 hydra/
 ├── core/          orchestrator, scope gate, event bus, config, dedup, shared models
-├── llm/           the model layer — only this package imports openai
+├── llm/           the model layer — OpenAI + Anthropic clients, shared retry
+│                  decorator, and the JSON-Schema validator for structured output
 ├── recon/         fingerprint, surface probing, crawling, source + APK inspection
 ├── attackers/     the heads — one file per attack class, all plug-ins
 │                  (two are deterministic and never call the model: source_secrets, apk_exposure)
@@ -234,18 +238,17 @@ Full design rationale lives in [`PLAN.md`](PLAN.md); coding conventions in
 ## Development
 
 ```bash
-pytest -q                       # tests (55+)
+pytest -q                       # tests (70+)
 ruff format . && ruff check .   # format + lint
 mypy hydra evals                # strict type-checking
 ```
 
 ## Roadmap
 
-- Validate the model's structured output against the schema it was asked
-  for, instead of only coercing it defensively (see `attackers/base.py`)
 - Deeper chaining and a public attack-clock leaderboard
 - Smoke-test the APK pipeline against a real compiled `.apk`, and the web
   pipeline against a real external target (e.g. OWASP Juice Shop), not just
   the bundled demo app
+- Run a real (non-mock) model end-to-end at least once, against each provider
 
 See `PLAN.md` for the full roadmap.

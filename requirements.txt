@@ -1,6 +1,8 @@
 # runtime
 httpx>=0.27          # async HTTP against web targets
-openai>=1.40         # the model (only imported inside hydra/llm)
+openai>=1.40         # one model provider (only imported inside hydra/llm)
+anthropic>=2.23,<3   # the other model provider (only imported inside hydra/llm)
+jsonschema>=4.18     # validates a model's structured response against its schema
 pyyaml>=6.0          # the scope allow-list
 rich>=13.7           # the terminal view
 fastapi>=0.115       # the dashboard server
@@ -15,3 +17,4 @@ pytest>=8.0
 pytest-asyncio>=0.23
 ruff>=0.6
 mypy>=1.11
+types-jsonschema>=4.18

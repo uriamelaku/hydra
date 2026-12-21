@@ -17,28 +17,47 @@ import httpx
 from hydra.core.events import EventBus
 from hydra.core.models import Finding, ProofCheck, Severity, Target
 from hydra.llm.client import LLMClient
+from hydra.llm.schema_validator import validate
 from hydra.recon.result import ReconResult
+
+# A real JSON Schema (Draft 2020-12), not just a shape hint: it is both sent
+# to the model as the format to follow and used locally, via `validate`, to
+# check what came back. `to_finding` below still coerces each field
+# defensively — a head's findings should survive one bad item — but schema
+# validation gives us a real signal, emitted on the bus, when the model drifts
+# from the contract instead of silently discarding what it got wrong.
+_CHECK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "method": {"type": "string"},
+        "path": {"type": "string"},
+        "expect_status": {"type": "integer"},
+        "expect_contains": {"type": "string"},
+        "headers": {"type": "object"},
+        "json_body": {"type": "object"},
+    },
+    "required": ["method", "path"],
+}
+
+_FINDING_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "severity": {"enum": ["info", "low", "medium", "high", "critical"]},
+        "evidence": {"type": "string"},
+        "proof": {"type": "string"},
+        "recommendation": {"type": "string"},
+        "standard": {"type": "string"},
+        "check": _CHECK_SCHEMA,
+    },
+    "required": ["title", "severity", "evidence", "proof"],
+}
 
 # The JSON shape every head asks the model to return.
 SCHEMA: dict[str, Any] = {
-    "findings": [
-        {
-            "title": "string",
-            "severity": "info|low|medium|high|critical",
-            "evidence": "string",
-            "proof": "string",
-            "recommendation": "string",
-            "standard": "string",
-            "check": {
-                "method": "GET|POST|...",
-                "path": "/path to request",
-                "expect_status": "int, optional",
-                "expect_contains": "string the response body should contain, optional",
-                "headers": "object of header name to value, optional",
-                "json_body": "object to send as the JSON request body, optional",
-            },
-        }
-    ]
+    "type": "object",
+    "properties": {"findings": {"type": "array", "items": _FINDING_SCHEMA}},
+    "required": ["findings"],
 }
 
 
@@ -114,6 +133,14 @@ class LLMAttacker(Attacker):
             user=self.build_prompt(target, recon),
             schema=SCHEMA,
         )
+        schema_errors = validate(response, SCHEMA)
+        if schema_errors:
+            await bus.emit(
+                "head.schema_warning",
+                f"[{self.name}] response did not match schema: {'; '.join(schema_errors)}",
+                head=self.name,
+                errors=schema_errors,
+            )
         findings = [
             to_finding(self.name, item, index)
             for index, item in enumerate(_findings_list(response), start=1)

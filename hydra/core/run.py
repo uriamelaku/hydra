@@ -16,6 +16,6 @@ from hydra.llm import build_client
 def build_orchestrator(settings: Settings, bus: EventBus) -> Orchestrator:
     """Build an Orchestrator from settings, sharing the given event bus."""
 
-    llm = build_client(settings.llm, settings.model, settings.openai_api_key)
+    llm = build_client(settings.llm, settings.model, settings.api_key)
     allow_list = load_allow_list(settings.scope_file)
     return Orchestrator(settings, bus, llm, allow_list)
