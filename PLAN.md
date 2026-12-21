@@ -165,6 +165,9 @@ hydra/
 │   ├── apk.py                  # mobile APK targets   (later)
 │   └── source.py               # source-directory targets (later)
 │
+├── demo/
+│   └── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
+│
 ├── evals/
 │   ├── planted.md              # the list of known planted vulns we score against
 │   └── score.py                # compare findings against planted, print metrics

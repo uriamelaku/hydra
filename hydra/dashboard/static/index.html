@@ -114,6 +114,7 @@
     if (head === "recon") return "recon";
     if (head === "head" || kind === "run.heads") return "heads";
     if (head === "verify") return "verify";
+    if (head === "report") return "report";
     return null;
   };
 
@@ -170,6 +171,8 @@
     if (kind === "head.started") headState(data.head, "active");
     if (kind === "head.finding") addFinding(data.severity, message);
     if (kind === "head.done") headState(data.head, "done");
+    if (kind === "verify.done") markDone("verify", message);
+    if (kind === "report.done") markDone("report", "written");
     if (kind === "run.done") {
       markDone("heads", "complete");
       setStatus("done · " + (data.count || 0) + " finding(s)", "done");

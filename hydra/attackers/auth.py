@@ -13,7 +13,7 @@ import httpx
 
 from hydra.attackers.base import Attacker
 from hydra.core.events import EventBus
-from hydra.core.models import Finding, Severity, Target
+from hydra.core.models import Finding, ProofCheck, Severity, Target
 from hydra.llm.client import LLMClient
 from hydra.recon.result import ReconResult
 
@@ -27,6 +27,12 @@ _SCHEMA: dict[str, Any] = {
             "proof": "string",
             "recommendation": "string",
             "standard": "string",
+            "check": {
+                "method": "GET|POST|...",
+                "path": "/path to request",
+                "expect_status": "int, optional",
+                "expect_contains": "string the response body should contain, optional",
+            },
         }
     ]
 }
@@ -109,6 +115,7 @@ class AuthAttacker(Attacker):
             proof=str(item.get("proof", "")),
             recommendation=str(item.get("recommendation", "")),
             standard=str(item.get("standard", "")),
+            check=_parse_check(item.get("check")),
             verified=False,
         )
 
@@ -120,3 +127,32 @@ def _severity(value: Any) -> Severity:
         return Severity(str(value).lower())
     except ValueError:
         return Severity.MEDIUM
+
+
+def _parse_check(raw: Any) -> ProofCheck | None:
+    """Build a ProofCheck from a raw model item, or None if absent or invalid."""
+
+    if not isinstance(raw, dict) or "path" not in raw:
+        return None
+    return ProofCheck(
+        method=str(raw.get("method", "GET")).upper(),
+        path=str(raw["path"]),
+        expect_status=_as_int(raw.get("expect_status")),
+        expect_contains=_as_str_or_none(raw.get("expect_contains")),
+    )
+
+
+def _as_int(value: Any) -> int | None:
+    """Coerce a value to int, or None when it is missing or not a number."""
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_str_or_none(value: Any) -> str | None:
+    """Return a non-empty string or None."""
+
+    text = str(value) if value is not None else ""
+    return text or None

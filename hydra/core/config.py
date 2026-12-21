@@ -17,6 +17,7 @@ LLM_OPENAI = "openai"
 
 _DEFAULT_MODEL = "gpt-4o"
 _DEFAULT_SCOPE_FILE = "targets.yaml"
+_DEFAULT_REPORT_FILE = "reports/report.html"
 _DEFAULT_DASHBOARD_HOST = "127.0.0.1"
 _DEFAULT_DASHBOARD_PORT = 8000
 
@@ -29,6 +30,7 @@ class Settings:
     model: str
     openai_api_key: str
     scope_file: str
+    report_file: str
     dashboard_host: str
     dashboard_port: int
 
@@ -41,6 +43,7 @@ def load_settings() -> Settings:
         model=os.environ.get("HYDRA_MODEL", _DEFAULT_MODEL),
         openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
         scope_file=os.environ.get("HYDRA_SCOPE_FILE", _DEFAULT_SCOPE_FILE),
+        report_file=os.environ.get("HYDRA_REPORT_FILE", _DEFAULT_REPORT_FILE),
         dashboard_host=os.environ.get("HYDRA_DASHBOARD_HOST", _DEFAULT_DASHBOARD_HOST),
         dashboard_port=int(os.environ.get("HYDRA_DASHBOARD_PORT", _DEFAULT_DASHBOARD_PORT)),
     )

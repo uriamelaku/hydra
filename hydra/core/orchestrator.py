@@ -8,6 +8,7 @@ system only through the event bus and the shared models.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import httpx
 
@@ -21,6 +22,8 @@ from hydra.llm.client import LLMClient
 from hydra.recon.fingerprint import fingerprint
 from hydra.recon.result import ReconResult
 from hydra.recon.surface import map_surface
+from hydra.report import build_report
+from hydra.verify import Verifier
 
 # How long any single HTTP request may take, in seconds.
 _REQUEST_TIMEOUT = 10.0
@@ -54,20 +57,31 @@ class Orchestrator:
         await self._bus.emit("scope.ok", f"target authorized: {target.location}")
 
         findings = await self._run_recon_and_attacks(target)
+        await self._write_report(target, findings)
 
         await self._bus.emit(
             "run.done",
-            f"run finished with {len(findings)} finding(s)",
+            f"run finished with {len(findings)} verified finding(s)",
             count=len(findings),
         )
         return findings
 
     async def _run_recon_and_attacks(self, target: Target) -> list[Finding]:
-        """Run recon, then run every applicable head in parallel."""
+        """Run recon, the heads, then verification; return verified findings."""
 
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, follow_redirects=True) as client:
             recon = await self._run_recon(target, client)
-            return await self._run_heads(target, recon, client)
+            candidates = await self._run_heads(target, recon, client)
+            return await Verifier(self._bus).verify(target, candidates, client)
+
+    async def _write_report(self, target: Target, findings: list[Finding]) -> None:
+        """Build the HTML report and write it to the configured path."""
+
+        html = build_report(target, findings)
+        path = Path(self._settings.report_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(html)
+        await self._bus.emit("report.done", f"report written to {path}", path=str(path))
 
     async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:
         """Fingerprint the target and map its surface into one ReconResult."""

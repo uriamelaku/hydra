@@ -41,12 +41,27 @@ class Target:
     location: str
 
 
+@dataclass(frozen=True, slots=True)
+class ProofCheck:
+    """A machine-checkable proof: one HTTP request and what to expect back.
+
+    The verifier re-runs this against the target. A finding without a check
+    cannot be reproduced and is dropped.
+    """
+
+    method: str
+    path: str
+    expect_status: int | None = None
+    expect_contains: str | None = None
+
+
 @dataclass(slots=True)
 class Finding:
     """A single discovered issue.
 
     A finding is only trustworthy once `verified` is True: the verifier must be
-    able to re-run `proof` and reproduce the result, otherwise it is dropped.
+    able to re-run its `check` and reproduce the result, otherwise it is dropped.
+    `proof` is the human-readable version of the same step.
     """
 
     id: str
@@ -57,6 +72,7 @@ class Finding:
     proof: str
     recommendation: str = ""
     standard: str = ""
+    check: ProofCheck | None = None
     verified: bool = False
 
 

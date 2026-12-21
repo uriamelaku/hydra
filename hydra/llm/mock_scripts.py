@@ -22,6 +22,12 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
                 "proof": "Authenticate as user 1, then request /api/users/2 and read the body.",
                 "recommendation": "Enforce an ownership check on every object-level request.",
                 "standard": "OWASP A01:2021 Broken Access Control",
+                "check": {
+                    "method": "GET",
+                    "path": "/api/users/2",
+                    "expect_status": 200,
+                    "expect_contains": "user2@demo",
+                },
             }
         ]
     },
