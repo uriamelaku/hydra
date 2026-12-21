@@ -86,6 +86,7 @@
     <div class="stage" data-stage="recon"><div class="name">Recon</div><div class="detail" id="d-recon"></div></div>
     <div class="stage" data-stage="heads"><div class="name">Attack heads</div><div class="detail" id="d-heads"></div></div>
     <div class="stage" data-stage="verify"><div class="name">Verify</div><div class="detail" id="d-verify"></div></div>
+    <div class="stage" data-stage="chain"><div class="name">Chain</div><div class="detail" id="d-chain"></div></div>
     <div class="stage" data-stage="report"><div class="name">Report</div><div class="detail" id="d-report"></div></div>
   </section>
 
@@ -114,6 +115,7 @@
     if (head === "recon") return "recon";
     if (head === "head" || kind === "run.heads") return "heads";
     if (head === "verify") return "verify";
+    if (head === "chain") return "chain";
     if (head === "report") return "report";
     return null;
   };
@@ -172,6 +174,7 @@
     if (kind === "head.finding") addFinding(data.severity, message);
     if (kind === "head.done") headState(data.head, "done");
     if (kind === "verify.done") markDone("verify", message);
+    if (kind === "chain.done" || kind === "chain.skipped") markDone("chain", message);
     if (kind === "report.done") markDone("report", "written");
     if (kind === "run.done") {
       markDone("heads", "complete");

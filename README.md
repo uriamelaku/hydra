@@ -1,0 +1,183 @@
+# Hydra
+
+**An autonomous, target-agnostic security testing agent.**
+Point it at a web app you own. It discovers what the app is, attacks it from
+five angles at once, verifies every finding by re-running it, chains related
+findings into real attack narratives, and hands you a report.
+
+```
+Found 5/5 planted vulnerabilities, 0 false positives, in 0.1s.
+```
+
+That number comes from `evals/score.py` running against the vulnerable demo
+app bundled in this repo — see [Evals](#evals) below.
+
+## Why
+
+Most scanners run a fixed checklist and dump raw output. Hydra is different:
+
+- **Agnostic.** It doesn't need per-target config. It fingerprints the target
+  first, then decides what to attack — the same tool works on any web app.
+- **Attacker-minded.** Five specialized agents ("heads") probe different
+  surfaces in parallel, and a chaining step links individual findings into
+  attack chains (e.g. *leaked key → broken access control → data exposure*).
+- **Trustworthy.** Every finding carries a machine-checkable proof. The
+  verifier re-runs it against the live target. A finding that doesn't
+  reproduce is dropped — nothing in the report is unverified.
+- **Safe by design.** A hard scope gate means Hydra physically refuses to
+  attack anything not explicitly authorized. Local targets only, by default.
+
+The name: a hydra attacks from many heads at once. Each head is a plug-in.
+
+## How it works
+
+```
+  target (a URL)
+       │
+       ▼
+  scope gate   ──► refuses anything not in targets.yaml (local-only by default)
+       │
+       ▼
+  recon        ──► fingerprint + map the attack surface
+       │
+       ▼
+  orchestrator ──► wake the heads that apply
+       │
+   ┌───┴───┬──────────┬───────────┬────────────────┐
+   ▼       ▼          ▼           ▼                ▼
+ auth   injection  secrets   data exposure   business logic      ← parallel (asyncio)
+   └───┬───┴──────────┴───────────┴────────────────┘
+       ▼
+  verify       ──► re-run each finding's proof; drop what doesn't reproduce
+       │
+       ▼
+  chain        ──► link verified findings into attack narratives
+       │
+       ▼
+  report       ──► HTML report with chains, findings, evidence and fixes
+```
+
+Every stage emits events on a shared bus. A **live terminal view** and a
+**live web dashboard** (FastAPI + WebSocket) both subscribe to the same
+events — the logic never knows a UI exists.
+
+## Quickstart
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # defaults to the free mock model — no key needed
+
+# start the bundled vulnerable demo target
+uvicorn demo.vulnerable_app:app --port 3000 &
+
+# run Hydra against it, in the terminal
+python -m hydra.main --target http://localhost:3000
+
+# ...or with the live animated dashboard
+python -m hydra.main --target http://localhost:3000 --dashboard
+# then open http://localhost:8000
+```
+
+To use the real OpenAI model instead of the free mock, set in `.env`:
+
+```
+HYDRA_LLM=openai
+HYDRA_MODEL=gpt-4o
+OPENAI_API_KEY=sk-...
+```
+
+Swapping models is a one-line config change — see [`hydra/llm/`](hydra/llm).
+
+## Safety: the scope gate
+
+Hydra **refuses to run** against anything not explicitly authorized.
+Loopback targets (`localhost`, `127.0.0.1`) are always allowed, because they
+can only be software on your own machine. Anything else must be listed in
+[`targets.yaml`](targets.yaml) by host. There is no bypass flag.
+
+```yaml
+allow:
+  - http://localhost:3000
+```
+
+## The heads
+
+| Head | Looks for |
+|---|---|
+| `auth` | Broken access control, authentication flaws |
+| `injection` | SQL / command injection |
+| `data_exposure` | Readable config files, leaked data |
+| `secrets` | API keys and credentials shipped to clients |
+| `business_logic` | Invalid operations a real app shouldn't accept |
+
+Adding a head is one small file in [`hydra/attackers/`](hydra/attackers) — see
+`LLMAttacker` in [`base.py`](hydra/attackers/base.py). Nothing else changes.
+
+## Verification — no finding ships unverified
+
+Each finding carries a `ProofCheck`: a concrete HTTP request and what the
+response must contain. The [verifier](hydra/verify/verifier.py) re-runs that
+check live. A finding that doesn't reproduce never reaches the report.
+
+## Evals
+
+[`evals/score.py`](evals/score.py) runs Hydra against the bundled
+[vulnerable demo app](demo/vulnerable_app.py) — which has five **known,
+intentionally planted** vulnerabilities, one per head — and scores the
+verified findings against that list:
+
+```bash
+uvicorn demo.vulnerable_app:app --port 3000 &
+python -m evals.score
+```
+
+```
+Found 5/5 planted vulnerabilities:
+  [x] p1: broken access control on /api/users/{id}
+  [x] p2: SQL injection in /api/search
+  [x] p3: publicly readable /config.json
+  [x] p4: hardcoded API key in /static/app.js
+  [x] p5: negative-amount transfer accepted
+
+Run time: 0.1s
+```
+
+This is the measurement that proves the tool works, not just a demo.
+
+## Project layout
+
+```
+hydra/
+├── core/          orchestrator, scope gate, event bus, config, shared models
+├── llm/           the model layer — only this package imports openai
+├── recon/         fingerprint + attack-surface mapping
+├── attackers/     the heads — one file per attack class, all plug-ins
+├── verify/        re-runs proofs, drops anything unreproducible
+├── chaining/      links verified findings into attack chains
+├── report/        HTML report builder
+├── ui/            terminal event subscriber
+└── dashboard/     FastAPI + WebSocket live dashboard
+demo/              a local, intentionally vulnerable target
+evals/             scoring against known planted vulnerabilities
+```
+
+Full design rationale lives in [`PLAN.md`](PLAN.md); coding conventions in
+[`CLAUDE.md`](CLAUDE.md).
+
+## Development
+
+```bash
+pytest -q                # tests
+ruff format . && ruff check .   # format + lint
+mypy hydra                      # strict type-checking
+```
+
+## Roadmap
+
+- Mobile (APK) and source-directory target adapters
+- CI integration — fail a build on a new regression
+- Richer recon (crawling, parameter discovery, auth flows)
+- Deeper chaining and a public attack-clock leaderboard
+
+See `PLAN.md` for the full roadmap.

@@ -1,0 +1,22 @@
+# The known vulnerabilities planted in demo/vulnerable_app.py.
+#
+# evals/score.py compares a run's verified findings against this list and
+# reports found / missed / extra, by matching on `head` (each planted bug
+# belongs to exactly one attack head in this simple demo app).
+
+planted:
+  - id: p1
+    head: auth
+    description: broken access control on /api/users/{id}
+  - id: p2
+    head: injection
+    description: SQL injection in /api/search
+  - id: p3
+    head: data_exposure
+    description: publicly readable /config.json
+  - id: p4
+    head: secrets
+    description: hardcoded API key in /static/app.js
+  - id: p5
+    head: business_logic
+    description: negative-amount transfer accepted

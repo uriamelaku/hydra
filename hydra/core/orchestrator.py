@@ -14,9 +14,10 @@ import httpx
 
 from hydra.attackers import default_heads
 from hydra.attackers.base import Attacker
+from hydra.chaining import Chainer
 from hydra.core.config import Settings
 from hydra.core.events import EventBus
-from hydra.core.models import Finding, Target
+from hydra.core.models import Chain, Finding, Target
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
 from hydra.recon.fingerprint import fingerprint
@@ -57,7 +58,8 @@ class Orchestrator:
         await self._bus.emit("scope.ok", f"target authorized: {target.location}")
 
         findings = await self._run_recon_and_attacks(target)
-        await self._write_report(target, findings)
+        chains = await Chainer(self._bus).chain(findings, self._llm)
+        await self._write_report(target, findings, chains)
 
         await self._bus.emit(
             "run.done",
@@ -74,10 +76,12 @@ class Orchestrator:
             candidates = await self._run_heads(target, recon, client)
             return await Verifier(self._bus).verify(target, candidates, client)
 
-    async def _write_report(self, target: Target, findings: list[Finding]) -> None:
+    async def _write_report(
+        self, target: Target, findings: list[Finding], chains: list[Chain]
+    ) -> None:
         """Build the HTML report and write it to the configured path."""
 
-        html = build_report(target, findings)
+        html = build_report(target, findings, chains)
         path = Path(self._settings.report_file)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(html)

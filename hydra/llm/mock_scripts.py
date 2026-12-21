@@ -1,9 +1,11 @@
 """Canned model responses for the free, offline demo run.
 
 These let the whole pipeline and both UIs run without an API key. Each key is a
-keyword matched against the prompt; the value is the structured response the
-matching head expects. The checks target the bundled vulnerable demo app, so a
-local offline run produces real, reproducible findings.
+distinctive phrase matched against the prompt; the value is the structured
+response the matching step expects. The keys are chosen so they appear only in
+their intended prompt (never in a finding title), so matching is unambiguous.
+The checks target the bundled vulnerable demo app, so an offline run produces
+real, reproducible findings.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
-    "access control": {
+    "broken access control issues": {
         "findings": [
             {
                 "title": "Broken access control on user data endpoint",
@@ -29,7 +31,7 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
             }
         ]
     },
-    "injection": {
+    "command injection issues": {
         "findings": [
             {
                 "title": "SQL injection in search endpoint",
@@ -47,7 +49,7 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
             }
         ]
     },
-    "data exposure": {
+    "data exposure issues": {
         "findings": [
             {
                 "title": "Publicly readable configuration file",
@@ -65,7 +67,7 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
             }
         ]
     },
-    "secrets": {
+    "credential leak issues": {
         "findings": [
             {
                 "title": "API key hardcoded in client JavaScript",
@@ -83,7 +85,7 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
             }
         ]
     },
-    "business logic": {
+    "business logic flaw issues": {
         "findings": [
             {
                 "title": "Negative-amount transfer is accepted",
@@ -98,6 +100,18 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
                     "expect_status": 200,
                     "expect_contains": "accepted",
                 },
+            }
+        ]
+    },
+    "attack chains": {
+        "chains": [
+            {
+                "narrative": (
+                    "The API key exposed in client JavaScript authenticates to the API; "
+                    "broken access control then exposes other users' records, and the "
+                    "public config file reveals the database secret."
+                ),
+                "finding_ids": ["secrets-1", "auth-1", "data_exposure-1"],
             }
         ]
     },

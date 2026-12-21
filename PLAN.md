@@ -142,7 +142,7 @@ hydra/
 │   │   └── secrets.py
 │   │
 │   ├── chaining/
-│   │   └── chainer.py          # combine findings into chains
+│   │   └── chainer.py          # combine verified findings into chains, via the LLM
 │   │
 │   ├── verify/
 │   │   └── verifier.py         # re-run proofs, keep only reproducible findings

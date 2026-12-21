@@ -11,7 +11,7 @@ import html
 from datetime import datetime
 from pathlib import Path
 
-from hydra.core.models import Finding, Severity, Target
+from hydra.core.models import Chain, Finding, Severity, Target
 
 _TEMPLATE = Path(__file__).parent / "template.html"
 
@@ -25,7 +25,7 @@ _SEVERITY_ORDER = [
 ]
 
 
-def build_report(target: Target, findings: list[Finding]) -> str:
+def build_report(target: Target, findings: list[Finding], chains: list[Chain] | None = None) -> str:
     """Render the full HTML report for a run."""
 
     template = _TEMPLATE.read_text()
@@ -33,8 +33,24 @@ def build_report(target: Target, findings: list[Finding]) -> str:
         template.replace("{{TARGET}}", html.escape(target.location))
         .replace("{{GENERATED}}", datetime.now().strftime("%Y-%m-%d %H:%M"))
         .replace("{{SUMMARY}}", _render_summary(findings))
+        .replace("{{CHAINS}}", _render_chains(chains or []))
         .replace("{{FINDINGS}}", _render_findings(findings))
     )
+
+
+def _render_chains(chains: list[Chain]) -> str:
+    """Render the attack-chain section, or nothing when there are no chains."""
+
+    if not chains:
+        return ""
+    cards = []
+    for chain in chains:
+        steps = " → ".join(html.escape(f.title) for f in chain.findings)
+        cards.append(
+            f'<div class="chain"><div class="steps">{steps}</div>'
+            f'<div class="story">{html.escape(chain.narrative)}</div></div>'
+        )
+    return '<div class="chains"><h2>Attack chains</h2>' + "".join(cards) + "</div>"
 
 
 def _render_summary(findings: list[Finding]) -> str:
