@@ -19,7 +19,7 @@ _TEMPLATE = Path(__file__).parent / "template.html"
 def build_report(target: Target, findings: list[Finding], chains: list[Chain] | None = None) -> str:
     """Render the full HTML report for a run."""
 
-    template = _TEMPLATE.read_text()
+    template = _TEMPLATE.read_text(encoding="utf-8")
     return (
         template.replace("{{TARGET}}", html.escape(target.location))
         .replace("{{GENERATED}}", datetime.now().strftime("%Y-%m-%d %H:%M"))

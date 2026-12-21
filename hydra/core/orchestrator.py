@@ -150,7 +150,7 @@ class Orchestrator:
         html = build_report(target, findings, chains)
         path = Path(self._settings.report_file)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(html)
+        path.write_text(html, encoding="utf-8")
         await self._bus.emit("report.done", f"report written to {path}", path=str(path))
 
     async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:
