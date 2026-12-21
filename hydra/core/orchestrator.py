@@ -20,6 +20,7 @@ from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding, Target
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
+from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
 from hydra.recon.result import ReconResult
 from hydra.recon.surface import map_surface
@@ -88,11 +89,25 @@ class Orchestrator:
         await self._bus.emit("report.done", f"report written to {path}", path=str(path))
 
     async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:
-        """Fingerprint the target and map its surface into one ReconResult."""
+        """Fingerprint, probe common paths, and crawl into one ReconResult.
+
+        Common-path probing catches API-style targets with no HTML links
+        (like our demo app); crawling catches traditional sites whose surface
+        is only reachable by following links and forms. Together they cover
+        more than either alone.
+        """
 
         fingerprint_result = await fingerprint(target, self._bus, client)
-        paths = await map_surface(target, self._bus, client)
-        return ReconResult(fingerprint=fingerprint_result, paths=paths)
+        common_paths = await map_surface(target, self._bus, client)
+        crawl_result = await crawl(target, self._bus, client)
+
+        merged_paths = list(dict.fromkeys(common_paths + crawl_result.paths))
+        return ReconResult(
+            fingerprint=fingerprint_result,
+            paths=merged_paths,
+            query_params=crawl_result.query_params,
+            forms=crawl_result.forms,
+        )
 
     async def _run_heads(
         self, target: Target, recon: ReconResult, client: httpx.AsyncClient

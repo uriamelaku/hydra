@@ -79,7 +79,21 @@ class LLMAttacker(Attacker):
         """Build the user prompt from recon results."""
 
         paths = ", ".join(recon.paths) or "none discovered"
-        return f"Target: {target.location}\nDiscovered paths: {paths}\n{self.task}"
+        params = ", ".join(recon.query_params) or "none discovered"
+        forms = (
+            "; ".join(
+                f"{form.method} {form.action} [{', '.join(form.field_names)}]"
+                for form in recon.forms
+            )
+            or "none discovered"
+        )
+        return (
+            f"Target: {target.location}\n"
+            f"Discovered paths: {paths}\n"
+            f"Discovered query parameters: {params}\n"
+            f"Discovered forms: {forms}\n"
+            f"{self.task}"
+        )
 
     async def run(
         self,
