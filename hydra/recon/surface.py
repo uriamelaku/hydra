@@ -1,0 +1,45 @@
+"""Map a web target's attack surface: which common paths respond.
+
+This is the second half of recon. For the skeleton it probes a small set of
+common paths and records which ones exist, giving the heads a starting map.
+It will grow (crawling, parameter discovery) without changing its interface.
+"""
+
+from __future__ import annotations
+
+import httpx
+
+from hydra.core.events import EventBus
+from hydra.core.models import Target
+
+# Common paths worth checking on almost any web target.
+_COMMON_PATHS = ("/", "/robots.txt", "/api", "/login", "/admin")
+
+
+async def map_surface(target: Target, bus: EventBus, client: httpx.AsyncClient) -> list[str]:
+    """Probe common paths and return the ones that responded."""
+
+    await bus.emit("recon.surface.started", f"mapping surface of {target.location}")
+    found: list[str] = []
+    for path in _COMMON_PATHS:
+        if await _path_exists(target.location, path, client):
+            found.append(path)
+            await bus.emit("recon.surface.path", f"found {path}", path=path)
+
+    await bus.emit(
+        "recon.surface.done",
+        f"mapped {len(found)} path(s)",
+        paths=found,
+    )
+    return found
+
+
+async def _path_exists(base: str, path: str, client: httpx.AsyncClient) -> bool:
+    """True if the path responds with anything other than 404 or an error."""
+
+    url = base.rstrip("/") + path
+    try:
+        response = await client.get(url)
+    except httpx.HTTPError:
+        return False
+    return response.status_code != httpx.codes.NOT_FOUND

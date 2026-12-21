@@ -151,6 +151,9 @@ hydra/
 │   │   ├── builder.py          # assemble the report model
 │   │   └── template.html       # the HTML template
 │   │
+│   ├── ui/                     # event subscribers that render (never drive logic)
+│   │   └── terminal.py         # live terminal view of a run
+│   │
 │   └── dashboard/              # the live web UI
 │       ├── server.py           # FastAPI app + WebSocket, subscribes to the event bus
 │       └── static/

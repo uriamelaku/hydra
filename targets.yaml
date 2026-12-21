@@ -1,0 +1,12 @@
+# Hydra scope allow-list.
+#
+# Hydra refuses to attack anything not covered here. This is the safety gate.
+#
+# Loopback hosts (localhost, 127.0.0.1, ::1) are ALWAYS allowed, because they
+# can only point at software running on your own machine.
+#
+# To authorize any other target, you must own it and list it here explicitly,
+# by host. If it is not in this list, Hydra will stop before touching it.
+
+allow:
+  - http://localhost:3000      # OWASP Juice Shop (local demo target)

@@ -1,0 +1,23 @@
+"""The model layer. This is the ONLY package allowed to import `openai`."""
+
+from hydra.llm.client import LLMClient
+from hydra.llm.mock_client import MockClient
+
+__all__ = ["LLMClient", "MockClient", "build_client"]
+
+
+def build_client(llm: str, model: str, api_key: str) -> LLMClient:
+    """Return the configured LLM client. Swapping models happens here only.
+
+    `llm` is "mock" (free, for development and tests) or "openai".
+    """
+
+    from hydra.core.config import LLM_MOCK, LLM_OPENAI
+
+    if llm == LLM_MOCK:
+        return MockClient()
+    if llm == LLM_OPENAI:
+        from hydra.llm.openai_client import OpenAIClient
+
+        return OpenAIClient(model=model, api_key=api_key)
+    raise ValueError(f"unknown LLM layer: {llm!r}")
