@@ -15,9 +15,8 @@ import sys
 from hydra.core.config import Settings, load_settings
 from hydra.core.events import EventBus
 from hydra.core.models import Target, TargetKind
-from hydra.core.orchestrator import Orchestrator
-from hydra.core.scope import ScopeError, load_allow_list
-from hydra.llm import build_client
+from hydra.core.run import build_orchestrator
+from hydra.core.scope import ScopeError
 from hydra.ui.terminal import TerminalView
 
 
@@ -32,18 +31,20 @@ def _parse_args() -> argparse.Namespace:
         default=TargetKind.WEB.value,
         help="kind of target (default: web)",
     )
+    parser.add_argument(
+        "--dashboard",
+        action="store_true",
+        help="serve the live web dashboard instead of printing to the terminal",
+    )
     return parser.parse_args()
 
 
 async def _run(target: Target, settings: Settings) -> int:
-    """Set up the run and execute it. Returns a process exit code."""
+    """Run in the terminal and return a process exit code."""
 
     bus = EventBus()
     bus.subscribe(TerminalView())
-
-    llm = build_client(settings.llm, settings.model, settings.openai_api_key)
-    allow_list = load_allow_list(settings.scope_file)
-    orchestrator = Orchestrator(settings, bus, llm, allow_list)
+    orchestrator = build_orchestrator(settings, bus)
 
     try:
         await orchestrator.run(target)
@@ -54,11 +55,18 @@ async def _run(target: Target, settings: Settings) -> int:
 
 
 def main() -> None:
-    """Parse arguments and run Hydra."""
+    """Parse arguments and run Hydra, in the terminal or via the dashboard."""
 
     args = _parse_args()
     settings = load_settings()
     target = Target(kind=TargetKind(args.kind), location=args.target)
+
+    if args.dashboard:
+        from hydra.dashboard.server import serve
+
+        serve(target, settings)
+        return
+
     exit_code = asyncio.run(_run(target, settings))
     sys.exit(exit_code)
 

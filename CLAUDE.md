@@ -55,9 +55,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then put your OpenAI key in .env
 
-# run against the demo target
-python -m hydra.main --target http://localhost:3000   # (scope-gated)
+# run against the demo target (terminal view)
+python -m hydra.main --target http://localhost:3000            # (scope-gated)
 
-# dashboard
-#   opens at http://localhost:8000 while a run is live
+# run with the live web dashboard, then open http://localhost:8000
+python -m hydra.main --target http://localhost:3000 --dashboard
 ```

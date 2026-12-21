@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hydra — live attack console</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #121820; --panel-2: #0e141b;
+    --line: #1e2a36; --text: #d7e0e8; --muted: #7b8a99; --accent: #22d3a6;
+    --crit: #ff4d4f; --high: #ff7a45; --med: #ffa940; --low: #bae637; --info: #69c0ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 15px;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 16px 22px; border-bottom: 1px solid var(--line); background: var(--panel-2);
+  }
+  header .logo { font-size: 20px; font-weight: 600; letter-spacing: 1px; }
+  header .logo b { color: var(--accent); }
+  header .target { color: var(--muted); font-family: ui-monospace, monospace; font-size: 13px; }
+  header .status {
+    margin-left: auto; padding: 5px 12px; border-radius: 999px; font-size: 13px;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  header .status.live { color: var(--accent); border-color: var(--accent); }
+  header .status.done { color: var(--info); border-color: var(--info); }
+  header .status.refused { color: var(--crit); border-color: var(--crit); }
+
+  .pipeline { display: flex; gap: 10px; padding: 22px; align-items: stretch; }
+  .stage {
+    flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px; opacity: 0.45; transition: opacity .4s, border-color .4s, box-shadow .4s;
+  }
+  .stage .name { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  .stage .detail { margin-top: 6px; font-size: 13px; color: var(--text); min-height: 18px; }
+  .stage.active { opacity: 1; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 22px -6px var(--accent); }
+  .stage.done { opacity: 1; border-color: var(--info); }
+  .stage.active .name { color: var(--accent); }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 22px 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 500; }
+
+  .heads { display: flex; flex-wrap: wrap; gap: 10px; min-height: 40px; }
+  .head {
+    padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line);
+    font-size: 14px; color: var(--muted); transition: all .35s;
+  }
+  .head.active { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+  .head.done { color: var(--accent); border-color: var(--accent); background: transparent; }
+
+  .findings { display: flex; flex-direction: column; gap: 10px; min-height: 40px; }
+  .finding {
+    border-left: 4px solid var(--muted); background: var(--panel-2);
+    border-radius: 0 8px 8px 0; padding: 10px 12px; animation: pop .45s ease;
+  }
+  .finding .sev { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+  .finding .title { margin-top: 3px; font-size: 14px; }
+  .finding.critical { border-color: var(--crit); } .finding.critical .sev { color: var(--crit); }
+  .finding.high { border-color: var(--high); } .finding.high .sev { color: var(--high); }
+  .finding.medium { border-color: var(--med); } .finding.medium .sev { color: var(--med); }
+  .finding.low { border-color: var(--low); } .finding.low .sev { color: var(--low); }
+  .finding.info { border-color: var(--info); } .finding.info .sev { color: var(--info); }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  .log { grid-column: 1 / -1; }
+  .log .lines { font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.7; max-height: 240px; overflow-y: auto; }
+  .log .lines div { color: var(--muted); }
+  .log .lines b { color: var(--text); font-weight: 500; }
+  .empty { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo">HYDRA<b>·</b></div>
+    <div class="target" id="target">connecting…</div>
+    <div class="status" id="status">idle</div>
+  </header>
+
+  <section class="pipeline" id="pipeline">
+    <div class="stage" data-stage="scope"><div class="name">Scope</div><div class="detail" id="d-scope"></div></div>
+    <div class="stage" data-stage="recon"><div class="name">Recon</div><div class="detail" id="d-recon"></div></div>
+    <div class="stage" data-stage="heads"><div class="name">Attack heads</div><div class="detail" id="d-heads"></div></div>
+    <div class="stage" data-stage="verify"><div class="name">Verify</div><div class="detail" id="d-verify"></div></div>
+    <div class="stage" data-stage="report"><div class="name">Report</div><div class="detail" id="d-report"></div></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>Heads</h2>
+      <div class="heads" id="heads"><span class="empty">waiting for recon…</span></div>
+    </div>
+    <div class="card">
+      <h2>Findings</h2>
+      <div class="findings" id="findings"><span class="empty">none yet</span></div>
+    </div>
+    <div class="card log">
+      <h2>Event log</h2>
+      <div class="lines" id="log"></div>
+    </div>
+  </section>
+
+<script>
+  const PACE_MS = 650;               // time between rendered events, for a smooth feel
+  const queue = [];
+  const el = (id) => document.getElementById(id);
+  const stageOf = (kind) => {
+    const head = kind.split(".")[0];
+    if (head === "scope") return "scope";
+    if (head === "recon") return "recon";
+    if (head === "head" || kind === "run.heads") return "heads";
+    if (head === "verify") return "verify";
+    return null;
+  };
+
+  function setStatus(text, cls) {
+    const s = el("status"); s.textContent = text; s.className = "status " + (cls || "");
+  }
+  function activate(stage) {
+    document.querySelectorAll(".stage").forEach((node) => {
+      if (node.dataset.stage === stage) node.classList.add("active");
+    });
+  }
+  function markDone(stage, text) {
+    const node = document.querySelector(`.stage[data-stage="${stage}"]`);
+    if (node) { node.classList.remove("active"); node.classList.add("done"); }
+    if (text) el("d-" + stage).textContent = text;
+  }
+  function logLine(kind, message) {
+    const line = document.createElement("div");
+    line.innerHTML = `<b>${kind}</b>  ${message}`;
+    const box = el("log"); box.appendChild(line); box.scrollTop = box.scrollHeight;
+  }
+
+  function addHeads(names) {
+    const box = el("heads"); box.innerHTML = "";
+    names.forEach((name) => {
+      const chip = document.createElement("div");
+      chip.className = "head"; chip.id = "head-" + name; chip.textContent = name;
+      box.appendChild(chip);
+    });
+  }
+  function headState(name, cls) {
+    const chip = el("head-" + name); if (chip) chip.className = "head " + cls;
+  }
+  function addFinding(severity, title) {
+    const box = el("findings");
+    if (box.querySelector(".empty")) box.innerHTML = "";
+    const card = document.createElement("div");
+    card.className = "finding " + (severity || "info");
+    card.innerHTML = `<div class="sev">${severity || "info"}</div><div class="title">${title}</div>`;
+    box.appendChild(card);
+  }
+
+  function render(event) {
+    const { kind, message, data } = event;
+    logLine(kind, message);
+    const stage = stageOf(kind);
+    if (stage) { activate(stage); el("d-" + stage).textContent = message; }
+
+    if (kind === "run.started") setStatus("live", "live");
+    if (kind === "scope.ok") markDone("scope", "authorized");
+    if (kind === "scope.refused") { setStatus("refused", "refused"); el("d-scope").textContent = message; }
+    if (kind === "recon.surface.done") markDone("recon", message);
+    if (kind === "run.heads") addHeads(data.heads || []);
+    if (kind === "head.started") headState(data.head, "active");
+    if (kind === "head.finding") addFinding(data.severity, message);
+    if (kind === "head.done") headState(data.head, "done");
+    if (kind === "run.done") {
+      markDone("heads", "complete");
+      setStatus("done · " + (data.count || 0) + " finding(s)", "done");
+    }
+  }
+
+  async function consume() {
+    while (true) {
+      if (queue.length) render(queue.shift());
+      await new Promise((r) => setTimeout(r, PACE_MS));
+    }
+  }
+
+  function connect() {
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (msg) => {
+      const event = JSON.parse(msg.data);
+      if (event.kind === "run.started") {
+        const m = event.message.match(/against (.+)$/);
+        if (m) el("target").textContent = m[1];
+      }
+      queue.push(event);
+    };
+    ws.onclose = () => setTimeout(connect, 1500);
+  }
+
+  el("target").textContent = "waiting for run…";
+  consume();
+  connect();
+</script>
+</body>
+</html>
