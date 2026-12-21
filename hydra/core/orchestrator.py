@@ -7,14 +7,19 @@ system only through the event bus and the shared models.
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
+from hydra.attackers import default_heads
+from hydra.attackers.base import Attacker
 from hydra.core.config import Settings
 from hydra.core.events import EventBus
 from hydra.core.models import Finding, Target
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
 from hydra.recon.fingerprint import fingerprint
+from hydra.recon.result import ReconResult
 from hydra.recon.surface import map_surface
 
 # How long any single HTTP request may take, in seconds.
@@ -58,11 +63,41 @@ class Orchestrator:
         return findings
 
     async def _run_recon_and_attacks(self, target: Target) -> list[Finding]:
-        """Run recon, then the heads (added in a later milestone)."""
+        """Run recon, then run every applicable head in parallel."""
 
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, follow_redirects=True) as client:
-            await fingerprint(target, self._bus, client)
-            await map_surface(target, self._bus, client)
+            recon = await self._run_recon(target, client)
+            return await self._run_heads(target, recon, client)
 
-        # Attack heads, chaining and verification are wired in next.
-        return []
+    async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:
+        """Fingerprint the target and map its surface into one ReconResult."""
+
+        fingerprint_result = await fingerprint(target, self._bus, client)
+        paths = await map_surface(target, self._bus, client)
+        return ReconResult(fingerprint=fingerprint_result, paths=paths)
+
+    async def _run_heads(
+        self, target: Target, recon: ReconResult, client: httpx.AsyncClient
+    ) -> list[Finding]:
+        """Run all applicable heads concurrently and merge their findings."""
+
+        heads = [head for head in default_heads() if head.applies_to(recon)]
+        await self._bus.emit(
+            "run.heads", f"waking {len(heads)} head(s)", heads=[head.name for head in heads]
+        )
+
+        results = await asyncio.gather(
+            *(self._run_one_head(head, target, recon, client) for head in heads)
+        )
+        return [finding for head_findings in results for finding in head_findings]
+
+    async def _run_one_head(
+        self,
+        head: Attacker,
+        target: Target,
+        recon: ReconResult,
+        client: httpx.AsyncClient,
+    ) -> list[Finding]:
+        """Run a single head, passing it the shared bus, model and HTTP client."""
+
+        return await head.run(target, recon, self._bus, self._llm, client)

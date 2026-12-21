@@ -18,3 +18,9 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+
+# openai is an optional runtime dependency, imported only inside hydra/llm when
+# the OpenAI model is selected. Allow its import without installed stubs.
+[[tool.mypy.overrides]]
+module = ["openai", "openai.*"]
+ignore_missing_imports = true

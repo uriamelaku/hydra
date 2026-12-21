@@ -15,7 +15,9 @@ def build_client(llm: str, model: str, api_key: str) -> LLMClient:
     from hydra.core.config import LLM_MOCK, LLM_OPENAI
 
     if llm == LLM_MOCK:
-        return MockClient()
+        from hydra.llm.mock_scripts import DEMO_SCRIPTS
+
+        return MockClient(scripts=DEMO_SCRIPTS)
     if llm == LLM_OPENAI:
         from hydra.llm.openai_client import OpenAIClient
 
