@@ -165,12 +165,6 @@ hydra/
 │       └── static/
 │           └── index.html      # single-page dashboard (animation lives here)
 │
-├── targets/                    # target adapters (how to talk to each target type)
-│   ├── base.py                 # Target adapter interface
-│   ├── web.py                  # web / API targets
-│   ├── apk.py                  # mobile APK targets   (later)
-│   └── source.py               # source-directory targets (later)
-│
 ├── demo/
 │   └── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
 │
@@ -188,8 +182,12 @@ hydra/
 ```
 
 Rationale: `core` holds the brain, `attackers` is where Hydra grows (add a file = add a
-head), `targets` isolates *how to talk to a target* from *what attack to run*, so a new
-target type never touches attack logic. `llm` isolates the model so it is swappable.
+head), `llm` isolates the model so it is swappable. In practice, *how to talk to a target*
+turned out to belong in `recon/` (one module per target kind: `fingerprint.py` + `surface.py`
++ `crawl.py` for web, `source.py` for a source directory, `apk.py` for an APK) rather than a
+separate `targets/` adapter layer — the orchestrator dispatches on `Target.kind` directly to
+the matching recon + head pair, which stayed simpler than an extra abstraction for three
+target kinds.
 
 ---
 
@@ -282,11 +280,18 @@ Demo target: **OWASP Juice Shop** (a deliberately vulnerable web app, Docker, le
 Milestone: one command runs recon → one or two heads → verify → report, visible live.
 
 ### Later
-- More heads (injection, data exposure, secrets, business logic).
-- APK target adapter (ties directly to Appdome's world).
-- Source-directory adapter (static secrets/logic scanning).
-- CI integration: run on every build, fail the build on a new regression.
-- Richer chaining and a public "break-the-clock" leaderboard (optional, fun).
+- ✅ More heads (injection, data exposure, secrets, business logic, csrf — six total).
+- ✅ APK target groundwork (ties directly to Appdome's world) — manifest/permission
+  exposure via androguard, unit-tested against a hand-built manifest tree; not yet
+  smoke-tested against a real compiled `.apk` (needs Android build tooling or network
+  access this sandbox doesn't have).
+- ✅ Source-directory target (deterministic hardcoded-secret scanning, no LLM call).
+- ✅ CI integration: ruff + mypy + pytest + evals on every push.
+- ✅ Real crawling + parameter/form discovery, dedup across heads, bounded concurrency,
+  a hardened OpenAI client (timeout + retry-on-transient-error).
+- Still open: richer chaining and a public "break-the-clock" leaderboard (optional, fun);
+  validating the model's structured output against its schema instead of only coercing
+  it defensively; a real external messy target, and a real (non-mock) model run.
 
 ---
 
@@ -296,7 +301,9 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - **openai** — the model.
 - **httpx** — async HTTP against web targets.
 - **FastAPI** + **uvicorn** + **websockets** — the dashboard.
-- **pydantic** — settings & structured-output validation.
+- **dataclasses** — settings and all shared models (no pydantic: the project turned out
+  not to need runtime schema validation heavier than the plain coercion in
+  `attackers/base.py`, so it stayed with the standard library).
 - **rich** — the terminal view.
 - **pyyaml** — the scope file.
 - Dev: **pytest**, **ruff** (lint + format), **mypy** (types).

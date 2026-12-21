@@ -3,9 +3,11 @@
 ![CI](https://github.com/uriamelaku/hydra/actions/workflows/ci.yml/badge.svg)
 
 **An autonomous, target-agnostic security testing agent.**
-Point it at a web app you own. It discovers what the app is, attacks it from
-six angles at once, verifies every finding by re-running it, chains related
-findings into real attack narratives, and hands you a report.
+Point it at a web app, a source directory, or an Android APK you own. It
+discovers what the target is, attacks it from six angles at once (or scans it
+deterministically, for source/APK targets), verifies every finding by
+re-running it, chains related findings into real attack narratives, and hands
+you a report.
 
 ```
 Found 6/6 planted vulnerabilities, 0 false positives, in 0.1s.
@@ -19,13 +21,19 @@ app bundled in this repo — see [Evals](#evals) below.
 Most scanners run a fixed checklist and dump raw output. Hydra is different:
 
 - **Agnostic.** It doesn't need per-target config. It fingerprints the target
-  first, then decides what to attack — the same tool works on any web app.
-- **Attacker-minded.** Five specialized agents ("heads") probe different
+  first, then decides what to attack — the same tool works on a web app, a
+  source directory, or an Android APK.
+- **Attacker-minded.** Six specialized agents ("heads") probe different
   surfaces in parallel, and a chaining step links individual findings into
   attack chains (e.g. *leaked key → broken access control → data exposure*).
-- **Trustworthy.** Every finding carries a machine-checkable proof. The
-  verifier re-runs it against the live target. A finding that doesn't
-  reproduce is dropped — nothing in the report is unverified.
+- **Trustworthy.** Every finding carries a machine-checkable proof (an HTTP
+  check, a file-content check, or a manifest check, depending on target kind).
+  The verifier re-runs it live. A finding that doesn't reproduce is dropped —
+  nothing in the report is unverified.
+- **Resilient.** The two non-LLM target kinds (source, APK) never call a
+  model at all — they're plain deterministic logic. The LLM path itself
+  retries transient API failures with backoff and tolerates a model that
+  answers slightly malformed JSON, instead of crashing the run.
 - **Safe by design.** A hard scope gate means Hydra physically refuses to
   attack anything not explicitly authorized. Local targets only, by default.
 
@@ -50,6 +58,8 @@ The name: a hydra attacks from many heads at once. Each head is a plug-in.
  auth   injection  secrets   data exposure   business logic      ← parallel (asyncio)
    └───┬───┴──────────┴───────────┴────────────────┘
        ▼
+  dedupe       ──► drop findings that share an identical proof with another
+       ▼
   verify       ──► re-run each finding's proof; drop what doesn't reproduce
        │
        ▼
@@ -58,6 +68,10 @@ The name: a hydra attacks from many heads at once. Each head is a plug-in.
        ▼
   report       ──► HTML report with chains, findings, evidence and fixes
 ```
+
+(For `source` and `apk` targets, recon and the single deterministic head
+replace the fingerprint/surface/heads stages above — everything from dedupe
+onward is identical.)
 
 Every stage emits events on a shared bus. A **live terminal view** and a
 **live web dashboard** (FastAPI + WebSocket) both subscribe to the same
@@ -200,16 +214,17 @@ This is the measurement that proves the tool works, not just a demo.
 
 ```
 hydra/
-├── core/          orchestrator, scope gate, event bus, config, shared models
+├── core/          orchestrator, scope gate, event bus, config, dedup, shared models
 ├── llm/           the model layer — only this package imports openai
-├── recon/         fingerprint + attack-surface mapping
+├── recon/         fingerprint, surface probing, crawling, source + APK inspection
 ├── attackers/     the heads — one file per attack class, all plug-ins
-├── verify/        re-runs proofs, drops anything unreproducible
+│                  (two are deterministic and never call the model: source_secrets, apk_exposure)
+├── verify/        re-runs proofs (HTTP, file, or APK manifest), drops anything unreproducible
 ├── chaining/      links verified findings into attack chains
 ├── report/        HTML report builder
 ├── ui/            terminal event subscriber
 └── dashboard/     FastAPI + WebSocket live dashboard
-demo/              local, intentionally vulnerable targets (web app + source dir)
+demo/              local, intentionally vulnerable targets (web app + generated source dir)
 evals/             scoring against known planted vulnerabilities
 ```
 
@@ -219,16 +234,18 @@ Full design rationale lives in [`PLAN.md`](PLAN.md); coding conventions in
 ## Development
 
 ```bash
-pytest -q                # tests
+pytest -q                       # tests (55+)
 ruff format . && ruff check .   # format + lint
-mypy hydra                      # strict type-checking
+mypy hydra evals                # strict type-checking
 ```
 
 ## Roadmap
 
-- Mobile (APK) target adapter
-- CI integration — fail a build on a new regression
-- Richer recon (crawling, parameter discovery, auth flows)
+- Validate the model's structured output against the schema it was asked
+  for, instead of only coercing it defensively (see `attackers/base.py`)
 - Deeper chaining and a public attack-clock leaderboard
+- Smoke-test the APK pipeline against a real compiled `.apk`, and the web
+  pipeline against a real external target (e.g. OWASP Juice Shop), not just
+  the bundled demo app
 
 See `PLAN.md` for the full roadmap.
