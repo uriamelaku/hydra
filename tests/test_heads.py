@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from hydra.attackers import default_heads
-from hydra.attackers.base import Attacker
+from hydra.attackers.base import Attacker, LLMAttacker
 from hydra.core.events import EventBus
 from hydra.core.models import Target, TargetKind
 from hydra.llm.mock_client import MockClient
@@ -38,3 +38,22 @@ async def test_head_produces_a_structured_finding(head: Attacker) -> None:
     assert finding.head == head.name
     assert finding.check is not None
     assert finding.verified is False
+
+
+class _NullFindingsHead(LLMAttacker):
+    """A head whose mock script answers {"findings": null} instead of omitting it."""
+
+    name = "null_findings"
+    task = "say nothing but return findings as the literal keyword null please."
+
+
+async def test_null_findings_key_does_not_crash() -> None:
+    """A model answering {"findings": null} must not raise TypeError on iteration."""
+
+    llm = MockClient(scripts={"null": {"findings": None}})
+    async with httpx.AsyncClient() as client:
+        findings = await _NullFindingsHead().run(
+            _TARGET, _recon(reachable=True), EventBus(), llm, client
+        )
+
+    assert findings == []

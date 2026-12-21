@@ -36,3 +36,14 @@ async def test_drops_chain_referencing_unknown_ids() -> None:
     chains = await Chainer(EventBus()).chain(findings, MockClient(scripts))
 
     assert chains == []
+
+
+async def test_null_chains_key_does_not_crash() -> None:
+    """A model answering {"chains": null} must not raise TypeError on iteration."""
+
+    findings = [_finding("a-1", "x"), _finding("b-1", "y")]
+    scripts = {"combine": {"chains": None}}
+
+    chains = await Chainer(EventBus()).chain(findings, MockClient(scripts))
+
+    assert chains == []

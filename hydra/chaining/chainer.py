@@ -43,7 +43,7 @@ class Chainer:
         by_id = {finding.id: finding for finding in findings}
         chains = [
             chain
-            for raw in response.get("chains", [])
+            for raw in _chains_list(response)
             if (chain := self._build_chain(raw, by_id)) is not None
         ]
         for chain in chains:
@@ -72,3 +72,15 @@ class Chainer:
         if len(members) < 2:
             return None
         return Chain(narrative=str(raw.get("narrative", "")), findings=members)
+
+
+def _chains_list(response: dict[str, Any]) -> list[Any]:
+    """Return response["chains"] as a list, tolerating a missing or null key.
+
+    `.get(key, default)` only applies the default when the key is absent; a
+    real model sometimes answers `{"chains": null}` explicitly, which would
+    otherwise make `for raw in response.get("chains", [])` raise TypeError.
+    """
+
+    value = response.get("chains")
+    return value if isinstance(value, list) else []

@@ -116,7 +116,8 @@ class LLMAttacker(Attacker):
         )
         findings = [
             to_finding(self.name, item, index)
-            for index, item in enumerate(response.get("findings", []), start=1)
+            for index, item in enumerate(_findings_list(response), start=1)
+            if isinstance(item, dict)
         ]
         for finding in findings:
             await bus.emit(
@@ -134,6 +135,20 @@ class LLMAttacker(Attacker):
             count=len(findings),
         )
         return findings
+
+
+def _findings_list(response: dict[str, Any]) -> list[Any]:
+    """Return response["findings"] as a list, tolerating a missing or null key.
+
+    A real model sometimes answers `{"findings": null}` instead of omitting the
+    key or using `[]`. `.get(key, default)` only applies the default when the
+    key is absent, so this guards the case the model returns the key explicitly
+    set to something that isn't a list, failing loudly via an empty result
+    rather than raising inside the orchestrator's gather.
+    """
+
+    value = response.get("findings")
+    return value if isinstance(value, list) else []
 
 
 def to_finding(head: str, item: dict[str, Any], index: int) -> Finding:
