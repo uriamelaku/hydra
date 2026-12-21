@@ -1,16 +1,20 @@
 """The verifier — Hydra's defense against hallucinated findings.
 
-Each finding carries a machine-checkable proof (a ProofCheck). The verifier
-re-runs that check against the target and keeps the finding only if it
-reproduces. A finding without a check, or whose check fails, is dropped.
+Each finding carries a machine-checkable proof (a Check: either a ProofCheck
+for HTTP targets or a FileCheck for source-directory targets). The verifier
+re-runs that check and keeps the finding only if it reproduces. A finding
+without a check, or whose check fails, is dropped.
 """
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import httpx
 
 from hydra.core.events import EventBus
-from hydra.core.models import Finding, ProofCheck, Target
+from hydra.core.models import FileCheck, Finding, ProofCheck, Target
 
 
 class Verifier:
@@ -49,11 +53,20 @@ class Verifier:
     async def _reproduces(
         self, target: Target, finding: Finding, client: httpx.AsyncClient
     ) -> bool:
-        """Run the finding's check and report whether it matched expectations."""
+        """Run the finding's check and report whether it still reproduces."""
 
         check = finding.check
         if check is None:
             return False
+        if isinstance(check, FileCheck):
+            return _file_still_matches(check)
+        return await self._http_still_matches(target, check, client)
+
+    async def _http_still_matches(
+        self, target: Target, check: ProofCheck, client: httpx.AsyncClient
+    ) -> bool:
+        """Re-run an HTTP proof and report whether the response still matches."""
+
         try:
             response = await client.request(
                 check.method,
@@ -63,10 +76,10 @@ class Verifier:
             )
         except httpx.HTTPError:
             return False
-        return _matches(check, response)
+        return _matches_response(check, response)
 
 
-def _matches(check: ProofCheck, response: httpx.Response) -> bool:
+def _matches_response(check: ProofCheck, response: httpx.Response) -> bool:
     """True if the response satisfies the check's expectations."""
 
     if check.expect_status is not None and response.status_code != check.expect_status:
@@ -74,3 +87,13 @@ def _matches(check: ProofCheck, response: httpx.Response) -> bool:
     if check.expect_contains is not None and check.expect_contains not in response.text:
         return False
     return True
+
+
+def _file_still_matches(check: FileCheck) -> bool:
+    """True if the file still exists and its content still matches the pattern."""
+
+    try:
+        text = Path(check.file_path).read_text(errors="ignore")
+    except OSError:
+        return False
+    return re.search(check.pattern, text) is not None

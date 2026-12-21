@@ -131,15 +131,19 @@ hydra/
 │   │
 │   ├── recon/                  # discovery
 │   │   ├── fingerprint.py      # detect tech stack
-│   │   └── surface.py          # map endpoints, inputs, auth
+│   │   ├── surface.py          # probe a fixed set of common paths
+│   │   ├── crawl.py            # follow links/forms; discover paths, params, forms
+│   │   └── source.py           # list files to scan, for source-directory targets
 │   │
 │   ├── attackers/              # the heads — one file per attack class
-│   │   ├── base.py             # Attacker base class all heads inherit
+│   │   ├── base.py             # LLMAttacker base class the LLM-driven heads inherit
 │   │   ├── auth.py
 │   │   ├── business_logic.py
 │   │   ├── injection.py
 │   │   ├── data_exposure.py
-│   │   └── secrets.py
+│   │   ├── secrets.py
+│   │   ├── csrf.py
+│   │   └── source_secrets.py   # deterministic, no LLM: regex secret scan for SOURCE targets
 │   │
 │   ├── chaining/
 │   │   └── chainer.py          # combine verified findings into chains, via the LLM

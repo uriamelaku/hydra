@@ -15,3 +15,7 @@ venv/
 reports/
 *.report.html
 targets_cache/
+
+# generated locally by demo/generate_vulnerable_source.py — never commit secret-shaped
+# strings, even fake ones, to version control (GitHub's push protection rejects them)
+demo/vulnerable_source/settings.py

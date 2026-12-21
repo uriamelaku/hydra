@@ -116,6 +116,26 @@ allow:
   - http://localhost:3000
 ```
 
+## Target types
+
+Hydra currently supports two target kinds:
+
+- **`web`** (default) — a running web app / API, attacked by the six LLM
+  heads below.
+- **`source`** — a local source directory, scanned by a **deterministic**
+  secret-detection head that never calls the model (hardcoded AWS keys,
+  Stripe-style keys, private key blocks, Slack tokens, generic API key
+  assignments). Its proof is re-reading the file to confirm the secret is
+  still there.
+
+```bash
+python -m demo.generate_vulnerable_source   # writes a local, gitignored fixture with fake secrets
+python -m hydra.main --target demo/vulnerable_source --kind source
+```
+
+(The fixture is generated, not committed, on purpose: a file with secret-shaped
+strings — even fake demo ones — gets rejected by GitHub's push protection.)
+
 ## The heads
 
 | Head | Looks for |
@@ -175,7 +195,7 @@ hydra/
 ├── report/        HTML report builder
 ├── ui/            terminal event subscriber
 └── dashboard/     FastAPI + WebSocket live dashboard
-demo/              a local, intentionally vulnerable target
+demo/              local, intentionally vulnerable targets (web app + source dir)
 evals/             scoring against known planted vulnerabilities
 ```
 
@@ -192,7 +212,7 @@ mypy hydra                      # strict type-checking
 
 ## Roadmap
 
-- Mobile (APK) and source-directory target adapters
+- Mobile (APK) target adapter
 - CI integration — fail a build on a new regression
 - Richer recon (crawling, parameter discovery, auth flows)
 - Deeper chaining and a public attack-clock leaderboard

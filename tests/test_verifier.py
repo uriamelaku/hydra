@@ -5,13 +5,13 @@ from __future__ import annotations
 import httpx
 
 from hydra.core.events import EventBus
-from hydra.core.models import Finding, ProofCheck, Severity, Target, TargetKind
+from hydra.core.models import FileCheck, Finding, ProofCheck, Severity, Target, TargetKind
 from hydra.verify import Verifier
 
 _TARGET = Target(kind=TargetKind.WEB, location="http://localhost:3000")
 
 
-def _finding(check: ProofCheck | None) -> Finding:
+def _finding(check: ProofCheck | FileCheck | None) -> Finding:
     return Finding(
         id="auth-1",
         title="Broken access control",
@@ -82,5 +82,34 @@ async def test_finding_without_check_is_dropped() -> None:
 
     async with _client(handler) as client:
         kept = await Verifier(EventBus()).verify(_TARGET, [_finding(None)], client)
+
+    assert kept == []
+
+
+async def test_file_check_is_kept_when_pattern_still_present(tmp_path) -> None:
+    secret_file = tmp_path / "settings.py"
+    secret_file.write_text('API_KEY = "AKIAIOSFODNN7EXAMPLE"\n')
+    check = FileCheck(file_path=str(secret_file), pattern=r"AKIA[0-9A-Z]{16}")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("FileCheck must not make an HTTP request")
+
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+    assert len(kept) == 1
+    assert kept[0].verified is True
+
+
+async def test_file_check_is_dropped_when_secret_was_removed(tmp_path) -> None:
+    secret_file = tmp_path / "settings.py"
+    secret_file.write_text("API_KEY = None\n")
+    check = FileCheck(file_path=str(secret_file), pattern=r"AKIA[0-9A-Z]{16}")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("FileCheck must not make an HTTP request")
+
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
 
     assert kept == []

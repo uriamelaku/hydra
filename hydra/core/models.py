@@ -60,6 +60,23 @@ class ProofCheck:
     json_body: dict[str, Any] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class FileCheck:
+    """A reproducible proof for a source-directory finding.
+
+    The verifier re-reads the file and confirms the pattern still matches, so
+    a finding only ships if the secret is genuinely still present.
+    """
+
+    file_path: str
+    pattern: str
+
+
+#: Every kind of proof a Finding can carry. New target kinds add a new member
+#: here and a matching branch in the verifier, nothing else.
+Check = ProofCheck | FileCheck
+
+
 @dataclass(slots=True)
 class Finding:
     """A single discovered issue.
@@ -77,7 +94,7 @@ class Finding:
     proof: str
     recommendation: str = ""
     standard: str = ""
-    check: ProofCheck | None = None
+    check: Check | None = None
     verified: bool = False
 
 

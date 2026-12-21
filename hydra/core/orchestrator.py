@@ -14,15 +14,17 @@ import httpx
 
 from hydra.attackers import default_heads
 from hydra.attackers.base import Attacker
+from hydra.attackers.source_secrets import scan_for_secrets
 from hydra.chaining import Chainer
 from hydra.core.config import Settings
 from hydra.core.events import EventBus
-from hydra.core.models import Chain, Finding, Target
+from hydra.core.models import Chain, Finding, Target, TargetKind
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
 from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
 from hydra.recon.result import ReconResult
+from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
 from hydra.report import build_report
 from hydra.verify import Verifier
@@ -70,11 +72,31 @@ class Orchestrator:
         return findings
 
     async def _run_recon_and_attacks(self, target: Target) -> list[Finding]:
+        """Dispatch to the pipeline matching the target's kind."""
+
+        if target.kind is TargetKind.SOURCE:
+            return await self._run_source_pipeline(target)
+        return await self._run_web_pipeline(target)
+
+    async def _run_web_pipeline(self, target: Target) -> list[Finding]:
         """Run recon, the heads, then verification; return verified findings."""
 
         async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, follow_redirects=True) as client:
             recon = await self._run_recon(target, client)
             candidates = await self._run_heads(target, recon, client)
+            return await Verifier(self._bus).verify(target, candidates, client)
+
+    async def _run_source_pipeline(self, target: Target) -> list[Finding]:
+        """Scan a source directory for hardcoded secrets, then verify.
+
+        This never calls the model: the scan is deterministic pattern
+        matching. The verifier still runs, re-reading each file to confirm
+        the secret is genuinely present before it ships in the report.
+        """
+
+        recon = await scan_directory(target, self._bus)
+        candidates = await scan_for_secrets(recon, self._bus)
+        async with httpx.AsyncClient() as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
     async def _write_report(
