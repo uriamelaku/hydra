@@ -8,25 +8,51 @@ escaped, since it originates from the model and the target.
 from __future__ import annotations
 
 import html
+import uuid
 from datetime import datetime
 from pathlib import Path
 
+from hydra import __version__
+from hydra.core.config import DEMO_MODE_NOTICE
 from hydra.core.models import SEVERITY_ORDER, Chain, Finding, Target
 
 _TEMPLATE = Path(__file__).parent / "template.html"
 
 
-def build_report(target: Target, findings: list[Finding], chains: list[Chain] | None = None) -> str:
-    """Render the full HTML report for a run."""
+def build_report(
+    target: Target,
+    findings: list[Finding],
+    chains: list[Chain] | None = None,
+    *,
+    run_mode: str,
+    demo: bool,
+) -> str:
+    """Render the full HTML report for a run.
+
+    `run_mode` and `demo` are required so no report can leave out which model
+    produced it: a scripted demo must never pass for a real assessment.
+    """
 
     template = _TEMPLATE.read_text(encoding="utf-8")
     return (
         template.replace("{{TARGET}}", html.escape(target.location))
         .replace("{{GENERATED}}", datetime.now().strftime("%Y-%m-%d %H:%M"))
+        .replace("{{RUN_MODE}}", html.escape(run_mode))
+        .replace("{{REPORT_ID}}", uuid.uuid4().hex[:12])
+        .replace("{{VERSION}}", html.escape(__version__))
+        .replace("{{DEMO_BANNER}}", _render_demo_banner(demo))
         .replace("{{SUMMARY}}", _render_summary(findings))
         .replace("{{CHAINS}}", _render_chains(chains or []))
         .replace("{{FINDINGS}}", _render_findings(findings))
     )
+
+
+def _render_demo_banner(demo: bool) -> str:
+    """Render the demo-mode warning, or nothing for a real-model run."""
+
+    if not demo:
+        return ""
+    return f'<div class="demo-banner">{html.escape(DEMO_MODE_NOTICE)}</div>'
 
 
 def _render_chains(chains: list[Chain]) -> str:

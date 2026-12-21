@@ -21,7 +21,7 @@ def test_report_includes_finding_details() -> None:
         verified=True,
     )
 
-    html = build_report(_TARGET, [finding])
+    html = build_report(_TARGET, [finding], run_mode="openai / gpt-4o", demo=False)
 
     assert "Broken access control" in html
     assert "high" in html
@@ -30,5 +30,17 @@ def test_report_includes_finding_details() -> None:
 
 
 def test_report_handles_no_findings() -> None:
-    html = build_report(_TARGET, [])
+    html = build_report(_TARGET, [], run_mode="openai / gpt-4o", demo=False)
     assert "No findings" in html
+
+
+def test_report_states_run_mode_and_hides_demo_banner_for_real_model() -> None:
+    html = build_report(_TARGET, [], run_mode="anthropic / claude-sonnet-5-5", demo=False)
+    assert "anthropic / claude-sonnet-5-5" in html
+    assert "DEMO MODE" not in html
+
+
+def test_demo_report_carries_a_visible_warning() -> None:
+    html = build_report(_TARGET, [], run_mode="demo (mock model)", demo=True)
+    assert "DEMO MODE" in html
+    assert "demo (mock model)" in html

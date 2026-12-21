@@ -18,9 +18,18 @@ from hydra.llm.usage import UsageTracker
 def build_orchestrator(settings: Settings, bus: EventBus) -> Orchestrator:
     """Build an Orchestrator from settings, sharing the given event bus."""
 
-    usage_tracker = UsageTracker()
+    usage_tracker = UsageTracker(prices=_price_table(settings))
     llm = build_client(settings.llm, settings.model, settings.api_key, usage_tracker)
     if settings.cache_file:
         llm = CachingLLMClient(llm, FileCache(settings.cache_file))
     allow_list = load_allow_list(settings.scope_file)
     return Orchestrator(settings, bus, llm, allow_list, usage_tracker)
+
+
+def _price_table(settings: Settings) -> dict[tuple[str, str], tuple[float, float]]:
+    """Return the configured per-1K-token prices for the active model, if both are set."""
+
+    if settings.price_input_per_1k is None or settings.price_output_per_1k is None:
+        return {}
+    rates = (settings.price_input_per_1k, settings.price_output_per_1k)
+    return {(settings.llm, settings.model): rates}

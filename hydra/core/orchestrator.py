@@ -8,7 +8,6 @@ system only through the event bus and the shared models.
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import httpx
 
@@ -17,7 +16,7 @@ from hydra.attackers.apk_exposure import scan_apk_exposure
 from hydra.attackers.base import Attacker
 from hydra.attackers.source_secrets import scan_for_secrets
 from hydra.chaining import Chainer
-from hydra.core.config import Settings
+from hydra.core.config import DEMO_MODE_NOTICE, Settings
 from hydra.core.dedup import dedupe_by_check
 from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding, Target, TargetKind
@@ -61,7 +60,14 @@ class Orchestrator:
         authorized.
         """
 
-        await self._bus.emit("run.started", f"starting run against {target.location}")
+        await self._bus.emit(
+            "run.started",
+            f"starting run against {target.location}",
+            mode=self._settings.run_mode,
+            demo=self._settings.is_demo,
+        )
+        if self._settings.is_demo:
+            await self._bus.emit("run.demo", DEMO_MODE_NOTICE)
 
         check_target(target, self._allow_list)
         await self._bus.emit("scope.ok", f"target authorized: {target.location}")
@@ -145,10 +151,16 @@ class Orchestrator:
     async def _write_report(
         self, target: Target, findings: list[Finding], chains: list[Chain]
     ) -> None:
-        """Build the HTML report and write it to the configured path."""
+        """Build the HTML report and write it to a fresh path, keeping earlier runs."""
 
-        html = build_report(target, findings, chains)
-        path = Path(self._settings.report_file)
+        html = build_report(
+            target,
+            findings,
+            chains,
+            run_mode=self._settings.run_mode,
+            demo=self._settings.is_demo,
+        )
+        path = self._settings.report_path_for_new_run()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(html, encoding="utf-8")
         await self._bus.emit("report.done", f"report written to {path}", path=str(path))
