@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
+from pathlib import Path
 
 from hydra.core.config import Settings, load_settings
 from hydra.core.events import EventBus
-from hydra.core.models import Target, TargetKind
+from hydra.core.models import Finding, Target, TargetKind
 from hydra.core.run import build_orchestrator
 from hydra.core.scope import ScopeError
+from hydra.report.sarif import build_sarif
 from hydra.ui.terminal import TerminalView
 
 
@@ -36,10 +39,24 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="serve the live web dashboard instead of printing to the terminal",
     )
+    parser.add_argument(
+        "--format",
+        choices=["html", "sarif", "both"],
+        default="html",
+        help="report format(s) to write (default: html)",
+    )
     return parser.parse_args()
 
 
-async def _run(target: Target, settings: Settings) -> int:
+def _write_sarif(target: Target, findings: list[Finding]) -> None:
+    """Save the terminal run's SARIF log."""
+
+    sarif_path = Path("reports/report.sarif")
+    sarif_path.parent.mkdir(parents=True, exist_ok=True)
+    sarif_path.write_text(json.dumps(build_sarif(target, findings), indent=2), encoding="utf-8")
+
+
+async def _run(target: Target, settings: Settings, report_format: str = "html") -> int:
     """Run in the terminal and return a process exit code."""
 
     bus = EventBus()
@@ -47,10 +64,12 @@ async def _run(target: Target, settings: Settings) -> int:
     orchestrator = build_orchestrator(settings, bus)
 
     try:
-        await orchestrator.run(target)
+        findings = await orchestrator.run(target)
     except ScopeError as error:
         await bus.emit("scope.refused", f"refused: {error}")
         return 2
+    if report_format in {"sarif", "both"}:
+        _write_sarif(target, findings)
     return 0
 
 
@@ -67,7 +86,7 @@ def main() -> None:
         serve(target, settings)
         return
 
-    exit_code = asyncio.run(_run(target, settings))
+    exit_code = asyncio.run(_run(target, settings, args.format))
     sys.exit(exit_code)
 
 
