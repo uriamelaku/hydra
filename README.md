@@ -1,5 +1,7 @@
 # Hydra
 
+![CI](https://github.com/uriamelaku/hydra/actions/workflows/ci.yml/badge.svg)
+
 **An autonomous, target-agnostic security testing agent.**
 Point it at a web app you own. It discovers what the app is, attacks it from
 five angles at once, verifies every finding by re-running it, chains related
@@ -78,6 +80,19 @@ python -m hydra.main --target http://localhost:3000
 python -m hydra.main --target http://localhost:3000 --dashboard
 # then open http://localhost:8000
 ```
+
+### Running against a real target: OWASP Juice Shop
+
+The bundled `demo/vulnerable_app.py` is a lightweight stand-in. To see Hydra
+against a real, messy, intentionally vulnerable application instead:
+
+```bash
+docker compose up juice-shop        # starts Juice Shop on http://localhost:3000
+python -m hydra.main --target http://localhost:3000 --dashboard
+```
+
+Juice Shop is already covered by the local-only scope gate (it runs on
+`localhost`), so no change to `targets.yaml` is needed.
 
 To use the real OpenAI model instead of the free mock, set in `.env`:
 

@@ -1,0 +1,14 @@
+# Local demo targets for Hydra. Never expose these ports beyond localhost.
+#
+# Usage:
+#   docker compose up juice-shop     # the real OWASP Juice Shop, port 3000
+#
+# The bundled demo/vulnerable_app.py is lighter-weight and needs no Docker —
+# run it directly with `uvicorn demo.vulnerable_app:app --port 3000`.
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
