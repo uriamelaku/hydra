@@ -130,6 +130,10 @@ hydra/
 │   │   ├── anthropic_client.py # Anthropic implementation (same interface, same tests)
 │   │   ├── retry.py            # the shared retry-on-transient-error decorator
 │   │   ├── schema_validator.py # checks a response against the JSON Schema it was given
+│   │   ├── structured_call.py  # retries a request with validation feedback, then warns
+│   │   ├── prompts.py          # a versioned registry of every head's (system, task)
+│   │   ├── usage.py            # token/cost accounting across either real provider
+│   │   ├── cache.py            # opt-in response cache (never wired in by default)
 │   │   └── mock_client.py      # scripted client for demos & tests (no API cost)
 │   │
 │   ├── recon/                  # discovery
@@ -231,10 +235,25 @@ free text. This is both cleaner and a core AI-engineering skill to show off.
   pipeline and both UIs run with **zero API cost**, which is how we develop and test.
 - Swapping the model is a one-line config change (`HYDRA_LLM=openai` or `anthropic`).
   No attack code imports either SDK directly.
-- `llm/schema_validator.py` checks a response against the real JSON Schema it was given,
-  so a head or the chainer can log exactly where the model drifted from the contract
-  (`head.schema_warning` / `chain.schema_warning` on the bus) instead of only coercing
-  each field defensively and staying silent about it.
+- `llm/schema_validator.py` checks a response against the real JSON Schema it was given.
+  `llm/structured_call.py` uses that check to let the model correct itself: on a
+  mismatch it retries with the validation errors appended to the prompt, and only after
+  every attempt still fails does it emit one warning (`head.schema_warning` /
+  `chain.schema_warning` on the bus) — so drift is both self-corrected when possible and
+  always visible when it isn't, instead of being silently coerced away.
+- `llm/prompts.py`'s `PROMPT_REGISTRY` records every head's and the chainer's
+  hand-authored `(system, task)` prompt, versioned, as it is constructed — one place to
+  see every prompt in use, and a place to keep an old wording addressable instead of
+  silently overwriting it when a prompt gets tuned.
+- `llm/usage.py`'s `UsageTracker` records real token usage from either provider, grouped
+  by provider and model; the orchestrator emits one `run.usage` event with the total and
+  an estimated cost if any prices were configured. The mock client never touches it —
+  there is nothing to report on a free run.
+- `llm/cache.py`'s `CachingLLMClient` can wrap either real client to skip re-paying for
+  an identical request. It is never wired in by default — a head is judging a live
+  target, so silently reusing a stale judgment should never be the default — only
+  enabled by setting `HYDRA_CACHE_FILE`, meant for iterating on a prompt without
+  re-paying for the same call.
 
 ---
 
@@ -303,7 +322,9 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ Real crawling + parameter/form discovery, dedup across heads, bounded concurrency,
   hardened OpenAI and Anthropic clients (shared timeout + retry-on-transient-error).
 - ✅ Validate the model's structured output against the real schema it was asked to
-  follow, logging exactly where it drifted, instead of only coercing it defensively.
+  follow, self-correcting with retried feedback before only then logging a warning.
+- ✅ A versioned prompt registry, token/cost accounting, and an opt-in response cache —
+  the production-plumbing layer around the model, not the attack logic itself.
 - Still open: richer chaining and a public "break-the-clock" leaderboard (optional, fun);
   a real external messy target, and a real (non-mock) model run against each provider.
 

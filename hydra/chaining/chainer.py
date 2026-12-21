@@ -13,7 +13,10 @@ from typing import Any
 from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding
 from hydra.llm.client import LLMClient
-from hydra.llm.schema_validator import validate
+from hydra.llm.prompts import PROMPT_REGISTRY, PromptTemplate
+from hydra.llm.structured_call import complete_structured
+
+_PROMPT_VERSION = "v1"
 
 # A real JSON Schema, both sent to the model and used to check its answer.
 _SCHEMA: dict[str, Any] = {
@@ -47,6 +50,14 @@ class Chainer:
 
     def __init__(self, bus: EventBus) -> None:
         self._bus = bus
+        PROMPT_REGISTRY.register(
+            "chainer",
+            PromptTemplate(
+                system=_SYSTEM,
+                user="combine verified findings into attack chains",
+                version=_PROMPT_VERSION,
+            ),
+        )
 
     async def chain(self, findings: list[Finding], llm: LLMClient) -> list[Chain]:
         """Return attack chains built from the verified findings."""
@@ -56,14 +67,14 @@ class Chainer:
             return []
 
         await self._bus.emit("chain.started", f"chaining {len(findings)} finding(s)")
-        response = await llm.complete(system=_SYSTEM, user=self._prompt(findings), schema=_SCHEMA)
-        schema_errors = validate(response, _SCHEMA)
-        if schema_errors:
-            await self._bus.emit(
-                "chain.schema_warning",
-                f"response did not match schema: {'; '.join(schema_errors)}",
-                errors=schema_errors,
-            )
+        response = await complete_structured(
+            llm,
+            system=_SYSTEM,
+            user=self._prompt(findings),
+            schema=_SCHEMA,
+            bus=self._bus,
+            warning_kind="chain.schema_warning",
+        )
 
         by_id = {finding.id: finding for finding in findings}
         chains = [

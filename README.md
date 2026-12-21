@@ -219,7 +219,8 @@ This is the measurement that proves the tool works, not just a demo.
 hydra/
 ├── core/          orchestrator, scope gate, event bus, config, dedup, shared models
 ├── llm/           the model layer — OpenAI + Anthropic clients, shared retry
-│                  decorator, and the JSON-Schema validator for structured output
+│                  decorator, schema validation with self-correction, a versioned
+│                  prompt registry, token/cost tracking, and an opt-in response cache
 ├── recon/         fingerprint, surface probing, crawling, source + APK inspection
 ├── attackers/     the heads — one file per attack class, all plug-ins
 │                  (two are deterministic and never call the model: source_secrets, apk_exposure)
@@ -238,7 +239,7 @@ Full design rationale lives in [`PLAN.md`](PLAN.md); coding conventions in
 ## Development
 
 ```bash
-pytest -q                       # tests (70+)
+pytest -q                       # tests (85+)
 ruff format . && ruff check .   # format + lint
 mypy hydra evals                # strict type-checking
 ```

@@ -22,6 +22,7 @@ from openai import (
 
 from hydra.llm.client import LLMClient
 from hydra.llm.retry import with_retry
+from hydra.llm.usage import UsageRecord, UsageTracker
 
 # How long to wait for one completion before giving up.
 _REQUEST_TIMEOUT_SECONDS = 30.0
@@ -43,12 +44,18 @@ class OpenAIClient(LLMClient):
     """Talk to the OpenAI API and return structured JSON."""
 
     def __init__(
-        self, *, model: str, api_key: str, timeout_seconds: float = _REQUEST_TIMEOUT_SECONDS
+        self,
+        *,
+        model: str,
+        api_key: str,
+        timeout_seconds: float = _REQUEST_TIMEOUT_SECONDS,
+        usage_tracker: UsageTracker | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("OPENAI_API_KEY is required to use the OpenAI model")
 
         self._model = model
+        self._usage_tracker = usage_tracker
         self._client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds)
 
     async def complete(
@@ -80,6 +87,15 @@ class OpenAIClient(LLMClient):
                 {"role": "user", "content": _with_schema(user, schema)},
             ],
         )
+        if self._usage_tracker is not None and response.usage is not None:
+            self._usage_tracker.record(
+                UsageRecord(
+                    "openai",
+                    self._model,
+                    response.usage.prompt_tokens,
+                    response.usage.completion_tokens,
+                )
+            )
         return response.choices[0].message.content or "{}"
 
 

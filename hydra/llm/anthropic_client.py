@@ -23,6 +23,7 @@ from anthropic import (
 
 from hydra.llm.client import LLMClient
 from hydra.llm.retry import with_retry
+from hydra.llm.usage import UsageRecord, UsageTracker
 
 # How long to wait for one completion before giving up.
 _REQUEST_TIMEOUT_SECONDS = 30.0
@@ -50,12 +51,14 @@ class AnthropicClient(LLMClient):
         api_key: str,
         timeout_seconds: float = _REQUEST_TIMEOUT_SECONDS,
         max_output_tokens: int = _MAX_OUTPUT_TOKENS,
+        usage_tracker: UsageTracker | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY is required to use the Anthropic model")
 
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._usage_tracker = usage_tracker
         self._client = AsyncAnthropic(api_key=api_key, timeout=timeout_seconds, max_retries=0)
 
     async def complete(
@@ -90,6 +93,15 @@ class AnthropicClient(LLMClient):
             system=system,
             messages=[{"role": "user", "content": user}],
         )
+        if self._usage_tracker is not None:
+            self._usage_tracker.record(
+                UsageRecord(
+                    "anthropic",
+                    self._model,
+                    response.usage.input_tokens,
+                    response.usage.output_tokens,
+                )
+            )
         return "".join(block.text for block in response.content if block.type == "text")
 
     async def close(self) -> None:

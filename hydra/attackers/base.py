@@ -17,7 +17,8 @@ import httpx
 from hydra.core.events import EventBus
 from hydra.core.models import Finding, ProofCheck, Severity, Target
 from hydra.llm.client import LLMClient
-from hydra.llm.schema_validator import validate
+from hydra.llm.prompts import PROMPT_REGISTRY, PromptTemplate
+from hydra.llm.structured_call import complete_structured
 from hydra.recon.result import ReconResult
 
 # A real JSON Schema (Draft 2020-12), not just a shape hint: it is both sent
@@ -90,6 +91,15 @@ class LLMAttacker(Attacker):
     system: str = ""
     #: One line telling the model what to look for, appended to the prompt.
     task: str = "Propose issues to test."
+    #: Bump this when `system` or `task` is tuned, to keep the old wording
+    #: addressable in PROMPT_REGISTRY instead of silently overwriting it.
+    prompt_version: str = "v1"
+
+    def __init__(self) -> None:
+        PROMPT_REGISTRY.register(
+            self.name,
+            PromptTemplate(system=self.system, user=self.task, version=self.prompt_version),
+        )
 
     def applies_to(self, recon: ReconResult) -> bool:
         """By default, apply whenever the target was reachable."""
@@ -128,19 +138,15 @@ class LLMAttacker(Attacker):
 
         await bus.emit("head.started", f"[{self.name}] {self.task}", head=self.name)
 
-        response = await llm.complete(
+        response = await complete_structured(
+            llm,
             system=self.system,
             user=self.build_prompt(target, recon),
             schema=SCHEMA,
+            bus=bus,
+            warning_kind="head.schema_warning",
+            head=self.name,
         )
-        schema_errors = validate(response, SCHEMA)
-        if schema_errors:
-            await bus.emit(
-                "head.schema_warning",
-                f"[{self.name}] response did not match schema: {'; '.join(schema_errors)}",
-                head=self.name,
-                errors=schema_errors,
-            )
         findings = [
             to_finding(self.name, item, index)
             for index, item in enumerate(_findings_list(response), start=1)

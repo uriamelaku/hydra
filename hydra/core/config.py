@@ -37,6 +37,7 @@ class Settings:
     report_file: str
     dashboard_host: str
     dashboard_port: int
+    cache_file: str
 
 
 def load_settings() -> Settings:
@@ -57,4 +58,8 @@ def load_settings() -> Settings:
         report_file=os.environ.get("HYDRA_REPORT_FILE", _DEFAULT_REPORT_FILE),
         dashboard_host=os.environ.get("HYDRA_DASHBOARD_HOST", _DEFAULT_DASHBOARD_HOST),
         dashboard_port=int(os.environ.get("HYDRA_DASHBOARD_PORT", _DEFAULT_DASHBOARD_PORT)),
+        # Unset by default: a head judges a live target, so silently reusing a
+        # stale answer is never the default. Set only to avoid re-paying for
+        # identical calls while developing against a real model.
+        cache_file=os.environ.get("HYDRA_CACHE_FILE", ""),
     )

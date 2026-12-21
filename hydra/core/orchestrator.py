@@ -23,6 +23,7 @@ from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding, Target, TargetKind
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
+from hydra.llm.usage import UsageTracker
 from hydra.recon.apk import inspect_apk
 from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
@@ -45,11 +46,13 @@ class Orchestrator:
         bus: EventBus,
         llm: LLMClient,
         allow_list: list[str],
+        usage_tracker: UsageTracker | None = None,
     ) -> None:
         self._settings = settings
         self._bus = bus
         self._llm = llm
         self._allow_list = allow_list
+        self._usage_tracker = usage_tracker
 
     async def run(self, target: Target) -> list[Finding]:
         """Run the full pipeline against one target and return its findings.
@@ -66,6 +69,7 @@ class Orchestrator:
         findings = await self._run_recon_and_attacks(target)
         chains = await Chainer(self._bus).chain(findings, self._llm)
         await self._write_report(target, findings, chains)
+        await self._emit_usage_summary()
 
         await self._bus.emit(
             "run.done",
@@ -73,6 +77,28 @@ class Orchestrator:
             count=len(findings),
         )
         return findings
+
+    async def _emit_usage_summary(self) -> None:
+        """Report real-model token usage and cost, if any calls were tracked.
+
+        The mock client never records anything, so a mock-only run emits
+        nothing here — there is no spend to report.
+        """
+
+        if self._usage_tracker is None:
+            return
+        total = self._usage_tracker.total_tokens()
+        if total == 0:
+            return
+        cost = self._usage_tracker.estimated_cost()
+        cost_text = f"${cost:.4f}" if cost is not None else "unknown (no prices configured)"
+        await self._bus.emit(
+            "run.usage",
+            f"model usage: {total} token(s), estimated cost {cost_text}",
+            summary=self._usage_tracker.summary(),
+            total_tokens=total,
+            estimated_cost=cost,
+        )
 
     async def _run_recon_and_attacks(self, target: Target) -> list[Finding]:
         """Dispatch to the pipeline matching the target's kind."""
