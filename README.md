@@ -4,11 +4,11 @@
 
 **An autonomous, target-agnostic security testing agent.**
 Point it at a web app you own. It discovers what the app is, attacks it from
-five angles at once, verifies every finding by re-running it, chains related
+six angles at once, verifies every finding by re-running it, chains related
 findings into real attack narratives, and hands you a report.
 
 ```
-Found 5/5 planted vulnerabilities, 0 false positives, in 0.1s.
+Found 6/6 planted vulnerabilities, 0 false positives, in 0.1s.
 ```
 
 That number comes from `evals/score.py` running against the vulnerable demo
@@ -125,6 +125,7 @@ allow:
 | `data_exposure` | Readable config files, leaked data |
 | `secrets` | API keys and credentials shipped to clients |
 | `business_logic` | Invalid operations a real app shouldn't accept |
+| `csrf` | State-changing requests with no anti-CSRF protection |
 
 Adding a head is one small file in [`hydra/attackers/`](hydra/attackers) — see
 `LLMAttacker` in [`base.py`](hydra/attackers/base.py). Nothing else changes.
@@ -148,12 +149,13 @@ python -m evals.score
 ```
 
 ```
-Found 5/5 planted vulnerabilities:
+Found 6/6 planted vulnerabilities:
   [x] p1: broken access control on /api/users/{id}
   [x] p2: SQL injection in /api/search
   [x] p3: publicly readable /config.json
   [x] p4: hardcoded API key in /static/app.js
   [x] p5: negative-amount transfer accepted
+  [x] p6: account email change accepted with no anti-CSRF token
 
 Run time: 0.1s
 ```

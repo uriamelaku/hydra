@@ -20,3 +20,6 @@ planted:
   - id: p5
     head: business_logic
     description: negative-amount transfer accepted
+  - id: p6
+    head: csrf
+    description: account email change accepted with no anti-CSRF token

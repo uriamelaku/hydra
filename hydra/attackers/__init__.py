@@ -7,6 +7,7 @@ prompt and task, and list it in `default_heads()`. Nothing else changes.
 from hydra.attackers.auth import AuthAttacker
 from hydra.attackers.base import Attacker, LLMAttacker
 from hydra.attackers.business_logic import BusinessLogicAttacker
+from hydra.attackers.csrf import CSRFAttacker
 from hydra.attackers.data_exposure import DataExposureAttacker
 from hydra.attackers.injection import InjectionAttacker
 from hydra.attackers.secrets import SecretsAttacker
@@ -19,6 +20,7 @@ __all__ = [
     "DataExposureAttacker",
     "SecretsAttacker",
     "BusinessLogicAttacker",
+    "CSRFAttacker",
     "default_heads",
 ]
 
@@ -32,4 +34,5 @@ def default_heads() -> list[Attacker]:
         DataExposureAttacker(),
         SecretsAttacker(),
         BusinessLogicAttacker(),
+        CSRFAttacker(),
     ]

@@ -103,6 +103,27 @@ DEMO_SCRIPTS: dict[str, dict[str, Any]] = {
             }
         ]
     },
+    "csrf issues": {
+        "findings": [
+            {
+                "title": "Account email change accepted with no CSRF protection",
+                "severity": "medium",
+                "evidence": (
+                    "POST /api/account/email changes the account email with no "
+                    "anti-CSRF token and no SameSite cookie check."
+                ),
+                "proof": "POST /api/account/email with a new email and see it accepted.",
+                "recommendation": "Require a per-session CSRF token on state-changing requests.",
+                "standard": "OWASP A01:2021 Broken Access Control",
+                "check": {
+                    "method": "POST",
+                    "path": "/api/account/email",
+                    "expect_status": 200,
+                    "expect_contains": "email updated",
+                },
+            }
+        ]
+    },
     "attack chains": {
         "chains": [
             {

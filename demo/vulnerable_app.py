@@ -63,3 +63,10 @@ def transfer(amount: float = 0.0) -> dict[str, object]:
     """Business logic: accepts any amount, including negatives."""
 
     return {"status": "accepted", "amount": amount}
+
+
+@app.post("/api/account/email")
+def change_email(email: str = "attacker@evil.example") -> dict[str, object]:
+    """CSRF: changes the account email with no anti-CSRF token required."""
+
+    return {"status": "email updated", "email": email}
