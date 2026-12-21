@@ -336,8 +336,27 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
   chains are ranked by combined severity and deduped when the model proposes the same
   finding set twice. `SEVERITY_ORDER` is now one shared constant (`core/models.py`),
   not duplicated between the report and the chainer.
+- ✅ Config hardening and demo-mode honesty: `.env` is loaded at startup (shell env
+  still wins), an unknown `HYDRA_LLM` or a real provider missing its key is a hard
+  error instead of a silent fall-back to mock, every report is stamped with its run
+  mode/id/version and a mock run gets a visible "DEMO MODE" banner so a screenshot
+  can't be mistaken for a real finding, and each run writes its own timestamped
+  report instead of overwriting the last one.
+- ✅ Evals score by proof location, not just head name: a finding only counts as
+  matching a planted bug if its reproducible proof also points at that bug's path
+  (or, for `security_headers`, the specific missing header) — crediting any finding
+  from the right head regardless of what it actually found was too generous.
+- ✅ Dashboard hardening: cards only show once a finding is actually verified
+  (`verify.kept`) and disappear on `verify.dropped`, so the live view matches the
+  report; target/model text is rendered via `textContent` (no HTML injection from a
+  target-controlled string); replayed events are skipped after a reconnect.
+- ✅ Windows portability: project-owned HTML (dashboard page, report template, the
+  report itself) is read/written with an explicit `encoding="utf-8"`, since Windows'
+  default text encoding is the locale code page, not UTF-8.
 - Still open: a public "break-the-clock" leaderboard (optional, fun); a real external
-  messy target; and a real (non-mock) model run against each provider.
+  authorized target; and confirming a real (non-mock) model run end-to-end (blocked
+  so far only by sandbox network restrictions on api.openai.com — the plumbing for
+  it is built and unit-tested).
 
 ---
 
