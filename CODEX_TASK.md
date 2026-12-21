@@ -1,147 +1,131 @@
-# Task for Codex — SARIF report exporter (no attack/security-testing logic)
+# Task for Codex — harden the OpenAI client (no attack/security-testing logic)
 
-This task adds a standard **output format converter**: turning Hydra's
-already-computed findings into [SARIF](https://sarif.readthedocs.io/) 2.1.0,
-the JSON format GitHub Code Scanning, Azure DevOps, and most CI systems use
-to ingest static-analysis results. You are not writing anything that attacks
-a target or decides what counts as a vulnerability — Hydra has already done
-that by the time your code runs. You are only serializing a list of already-
-built `Finding` objects into a well-known JSON schema. You do not need to
-understand how Hydra finds anything, only the shape of the `Finding` object
-(shown below) and the SARIF schema.
+Hydra's `OpenAIClient` (`hydra/llm/openai_client.py`) currently has no retry
+logic, no request timeout, and no distinction between a transient failure
+(rate limit, timeout, a flaky connection) and a real, permanent failure
+(bad API key, bad request). A single hiccup from OpenAI's API right now
+fails the entire head/chain call instead of retrying. This task hardens
+that one file. It has nothing to do with attack or security-testing logic —
+you're improving the reliability of an HTTP client wrapper around an SDK,
+nothing else. You do not need to read or understand the rest of the
+codebase beyond what's described below.
 
 You are working in parallel with another AI session that is actively
-extending Hydra's attack and recon logic. To avoid collisions, **follow this
-file exactly** and stay inside the scope below.
+extending Hydra's attack and recon logic elsewhere in the repo. To avoid
+collisions, **follow this file exactly** and stay inside the scope below.
 
 ## Before you touch anything
 
-1. `git pull` to get the latest `main` (it has moved since your last task —
-   there's a `hydra/core/dedup.py`, an APK target type, a source-directory
-   target type, and more; none of that is relevant to this task).
-2. Skim `CLAUDE.md`'s "Format & lint before commit" and "How to run" lines.
+1. `git pull` to get the latest `main`.
+2. Skim `CLAUDE.md`'s "Format & lint before commit" and "How to run" lines,
+   and golden rule #2 ("The LLM is swappable. Only `llm/` may import
+   `openai`.") — you're working inside the one file that's allowed to.
 3. Create and work on your own branch:
    ```
-   git checkout -b codex/sarif-export
+   git checkout -b codex/harden-openai-client
    ```
    **Never commit or push directly to `main`.** Push only to
-   `codex/sarif-export`. The repo owner will merge it later.
+   `codex/harden-openai-client`. The repo owner will merge it later.
 
-## Background: the `Finding` model
+## Background: what you're editing
 
-Read `hydra/core/models.py`. The relevant class is:
-
-```python
-class Finding:
-    id: str
-    title: str
-    severity: Severity        # StrEnum: INFO, LOW, MEDIUM, HIGH, CRITICAL
-    head: str                 # which head/scanner produced it, e.g. "auth"
-    evidence: str
-    proof: str
-    recommendation: str
-    standard: str              # e.g. "CWE-798 ..."
-    check: ProofCheck | FileCheck | ApkCheck | None
-    verified: bool
-```
-
-You only need `id`, `title`, `severity`, `head`, `evidence`, `recommendation`,
-and `standard`. Ignore `check`, `proof`, and `verified` — they're not part of
-the SARIF output.
-
-Also read `hydra/core/models.py`'s `Target` class (`kind`, `location`) — SARIF
-needs the scanned artifact's location.
+Read `hydra/llm/client.py` (the abstract `LLMClient` interface — don't
+change it) and `hydra/llm/openai_client.py` (the file you're editing) in
+full first; both are short. `OpenAIClient.complete()` currently does one
+unprotected call to `self._client.chat.completions.create(...)` and parses
+the JSON response, with no retry and no explicit timeout.
 
 ## The task
 
-### 1. `hydra/report/sarif.py` (new file)
+Edit **only** `hydra/llm/openai_client.py`, plus add **one** new test file.
 
-A pure module, no I/O, following the existing style of `hydra/report/builder.py`
-(read that file first for the project's conventions — docstrings, type hints,
-small functions). Export one public function:
+### 1. Add a request timeout
 
-```python
-def build_sarif(target: Target, findings: list[Finding]) -> dict[str, Any]:
-    """Build a SARIF 2.1.0 log (as a plain dict) from verified findings."""
-```
+Accept an optional `timeout_seconds: float` constructor parameter (pick a
+sensible default, e.g. `30.0`, as a module-level constant — no magic
+numbers inline) and pass it to `AsyncOpenAI(api_key=api_key,
+timeout=timeout_seconds)` (check the `openai` SDK's actual parameter name
+for this in its installed version — `pip show openai` then look at
+`AsyncOpenAI.__init__`'s signature, or its docs).
 
-Requirements:
-- Valid SARIF 2.1.0 structure: `$schema`, `version`, one `run` with a `tool.driver`
-  (name `"Hydra"`, a made-up `version` string is fine, e.g. `"0.1.0"`) and a
-  `results` array.
-- Each `Finding` becomes one SARIF `result`:
-  - `ruleId`: the finding's `head` (e.g. `"auth"`, `"source_secrets"`).
-  - `level`: map `Severity` → SARIF level: CRITICAL/HIGH → `"error"`,
-    MEDIUM → `"warning"`, LOW/INFO → `"note"`.
-  - `message.text`: the finding's `title`, followed by its `evidence` and,
-    if non-empty, its `recommendation` (join them into one readable string;
-    use your judgment on exact formatting).
-  - `locations`: one `physicalLocation.artifactLocation.uri` set to
-    `target.location` (it's fine that this isn't always a file path — e.g.
-    a URL for a web target; SARIF's `uri` field doesn't require a local file).
-  - Include `properties.standard` with the finding's `standard` string, when
-    it's non-empty, so the CWE/OWASP reference isn't lost.
-- Also populate `tool.driver.rules`: one `reportingDescriptor` per distinct
-  `head` value seen among the findings, with `id` = the head name.
-- Keep every function small and single-purpose, matching this repo's style
-  (see `CLAUDE.md`). Don't use a SARIF library dependency — build the dict
-  by hand, it's simple enough and keeps `requirements.txt` untouched.
+### 2. Add retry with backoff for transient failures only
 
-### 2. Wire it into the CLI — the ONLY existing file you may edit
+Wrap the `chat.completions.create(...)` call in retry logic:
+- Retry on the OpenAI SDK's own transient-error types: look at what
+  `openai` exports (e.g. `openai.APIConnectionError`, `openai.APITimeoutError`,
+  `openai.RateLimitError`, `openai.InternalServerError` — confirm the exact
+  names by checking the installed `openai` package, e.g.
+  `python -c "import openai; print([n for n in dir(openai) if 'Error' in n])"`).
+- Do **not** retry on non-transient errors (e.g. `openai.AuthenticationError`,
+  `openai.BadRequestError`, `openai.PermissionDeniedError`) — these should
+  raise immediately, unretried, since retrying them can't help.
+- Use a small, fixed number of attempts (module-level constant, e.g.
+  `_MAX_ATTEMPTS = 3`) with a short exponential backoff between attempts
+  (e.g. `asyncio.sleep(2 ** attempt)` or similar — keep it simple and
+  testable; don't add a third-party retry library dependency, write it by
+  hand, it's a small amount of logic).
+- After exhausting retries, raise a clear error. Define a small
+  `class LLMRequestError(Exception):` in this same file (so callers get one
+  stable exception type regardless of which OpenAI error ultimately caused
+  the failure) with a message that includes the original error and the
+  number of attempts made.
+- Keep `complete()`'s public signature and return type exactly as they are
+  now — this is an internal reliability improvement, not an interface
+  change. `LLMAttacker` and other callers must keep working unmodified.
 
-Edit `hydra/main.py` only, and only additively:
+### 3. Fail loudly on bad JSON (already partially done — review it)
 
-- Add an argparse option:
-  ```python
-  parser.add_argument(
-      "--format",
-      choices=["html", "sarif", "both"],
-      default="html",
-      help="report format(s) to write (default: html)",
-  )
-  ```
-- `orchestrator.run(target)` already returns `list[Finding]` — capture it:
-  `findings = await orchestrator.run(target)` inside `_run()`.
-- If `args.format` is `"sarif"` or `"both"`, after the run, write a SARIF file:
-  ```python
-  import json
-  from pathlib import Path
-  from hydra.report.sarif import build_sarif
+`_parse_json` already raises `ValueError` if the model's response isn't a
+JSON object. Leave that behavior as-is; just make sure your retry logic
+doesn't accidentally swallow that error (a bad JSON response is not a
+transient API failure, so it should never be retried — it means the model
+answered, just not usefully).
 
-  sarif_path = Path("reports/report.sarif")
-  sarif_path.parent.mkdir(parents=True, exist_ok=True)
-  sarif_path.write_text(json.dumps(build_sarif(target, findings), indent=2))
-  ```
-  (Place this logic in a small new private function in `main.py`, e.g.
-  `_write_sarif(target, findings)`, called from `_run()` — don't inline a big
-  block.) Note `args` and `target` aren't currently passed into `_run()`
-  beyond `target` itself — you may need to pass `args.format` through as a
-  parameter to `_run()`. Keep the diff minimal.
-- Do **not** touch `hydra/core/orchestrator.py`, `hydra/report/builder.py`,
-  `hydra/report/__init__.py`, or `hydra/core/run.py` — the SARIF path is
-  entirely a CLI-level concern, kept separate from the HTML report path.
+### 4. `tests/test_openai_client.py` (new file)
 
-### 3. `tests/test_sarif.py` (new file)
+You cannot call the real OpenAI API in tests (no API key, no network in
+CI). Instead, monkeypatch/mock `openai.AsyncOpenAI` (or more precisely,
+mock the `.chat.completions.create` method on the client instance) so your
+tests run with zero network calls and zero cost. Follow the mocking style
+already used elsewhere in this repo for other external dependencies (skim
+`tests/test_verifier.py` for the general flavor of "build a fake that
+raises/returns what we want, then assert on the result" — adapt the same
+idea here using Python's `unittest.mock` since there's no HTTP layer to
+intercept this time).
 
-Follow the style of `tests/test_report.py` (read it first). Cover at least:
-- A finding of each severity maps to the right SARIF `level`.
-- The SARIF output is valid JSON-serializable (`json.dumps(...)` doesn't raise).
-- `tool.driver.rules` contains one entry per distinct head, no duplicates.
-- A finding with an empty `standard` doesn't produce an empty
-  `properties.standard` key (just omit `properties` or the key entirely).
-- `target.location` appears in each result's `artifactLocation.uri`.
+Cover at least:
+- A successful call on the first attempt returns the parsed dict (no
+  retries happen).
+- A transient error (e.g. `openai.APIConnectionError`) on the first call,
+  then success on the second, still returns the correct result (confirms
+  retry-then-succeed works, and that it actually retried exactly once).
+- Exhausting all attempts on a persistent transient error raises
+  `LLMRequestError`, not the raw OpenAI exception.
+- A non-transient error (e.g. `openai.AuthenticationError`) raises
+  immediately, with no retry attempted (assert the mock was called exactly
+  once).
+- Malformed JSON from a successful response still raises `ValueError`
+  immediately, without being treated as retryable.
+
+Keep the test file fast — don't actually sleep for the real backoff
+duration in tests; monkeypatch `asyncio.sleep` (or whatever sleep call you
+use) to a no-op in these tests so the suite stays fast.
 
 ## Do NOT touch
 
 - Anything under `hydra/attackers/`, `hydra/recon/`, `hydra/verify/`,
-  `hydra/chaining/`, `hydra/llm/`, `hydra/core/orchestrator.py`,
-  `hydra/core/scope.py`, `hydra/core/dedup.py`
+  `hydra/chaining/`, `hydra/core/`, `hydra/report/`, `hydra/dashboard/`,
+  `hydra/ui/`
+- `hydra/llm/client.py`, `hydra/llm/mock_client.py`, `hydra/llm/mock_scripts.py`,
+  `hydra/llm/__init__.py` (the factory's call signature must keep working —
+  if you add a new constructor parameter with a default value, that's fine
+  and backward compatible; don't make it required)
 - `demo/`, `evals/`
-- Any existing test file other than adding the new `tests/test_sarif.py`
+- Any existing test file other than adding the new `tests/test_openai_client.py`
 - `README.md`, `PLAN.md`, `CLAUDE.md`, `requirements.txt`, `pyproject.toml`,
   `targets.yaml`, `.env.example`, `docker-compose.yml`,
   `.github/workflows/ci.yml`, `.pre-commit-config.yaml`, `Makefile`,
-  `CONTRIBUTING.md` (your own earlier work — leave it as-is)
+  `CONTRIBUTING.md`, `CODEX_TASK.md`
 
 If you believe something outside this list genuinely needs to change, stop
 and note it in your final report instead of editing it.
@@ -151,21 +135,19 @@ and note it in your final report instead of editing it.
 ```bash
 ruff format . && ruff check . && mypy hydra
 pytest -q
-python -m hydra.main --target http://localhost:3000 --format sarif
-cat reports/report.sarif | python -m json.tool >/dev/null && echo "valid JSON"
 ```
 
-(The last two lines need the demo app running: in another terminal,
-`uvicorn demo.vulnerable_app:app --port 3000`.)
+All of the above must pass, and the new tests must run fast (well under a
+second total — no real sleeping, no real network calls).
 
 ## Commit and push
 
 ```bash
 git add -A
-git commit -m "add SARIF report export for CI integration"
-git push -u origin codex/sarif-export
+git commit -m "harden OpenAIClient with timeout and retry-on-transient-error"
+git push -u origin codex/harden-openai-client
 ```
 
 Then stop. Do not open a PR, do not merge, do not touch `main`. Report back
-what you added, and confirm `ruff`, `mypy`, and `pytest` all passed, plus the
-SARIF file you generated validated as JSON.
+what you added, which `openai` exception types you confirmed exist in the
+installed version, and confirm `ruff`, `mypy`, and `pytest` all passed.
