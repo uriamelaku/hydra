@@ -34,6 +34,8 @@ SCHEMA: dict[str, Any] = {
                 "path": "/path to request",
                 "expect_status": "int, optional",
                 "expect_contains": "string the response body should contain, optional",
+                "headers": "object of header name to value, optional",
+                "json_body": "object to send as the JSON request body, optional",
             },
         }
     ]
@@ -170,6 +172,8 @@ def _parse_check(raw: Any) -> ProofCheck | None:
         path=str(raw["path"]),
         expect_status=_as_int(raw.get("expect_status")),
         expect_contains=_as_str_or_none(raw.get("expect_contains")),
+        headers=_as_str_dict_or_none(raw.get("headers")),
+        json_body=raw.get("json_body") if isinstance(raw.get("json_body"), dict) else None,
     )
 
 
@@ -187,3 +191,11 @@ def _as_str_or_none(value: Any) -> str | None:
 
     text = str(value) if value is not None else ""
     return text or None
+
+
+def _as_str_dict_or_none(value: Any) -> dict[str, str] | None:
+    """Return a dict with string keys and values, or None when invalid/absent."""
+
+    if not isinstance(value, dict) or not value:
+        return None
+    return {str(key): str(val) for key, val in value.items()}

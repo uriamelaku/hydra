@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 
 class Severity(StrEnum):
@@ -46,13 +47,17 @@ class ProofCheck:
     """A machine-checkable proof: one HTTP request and what to expect back.
 
     The verifier re-runs this against the target. A finding without a check
-    cannot be reproduced and is dropped.
+    cannot be reproduced and is dropped. `headers` and `json_body` are optional
+    and let a check carry auth headers or a request body when the flaw only
+    reproduces that way (e.g. a CSRF POST, an authenticated request).
     """
 
     method: str
     path: str
     expect_status: int | None = None
     expect_contains: str | None = None
+    headers: dict[str, str] | None = None
+    json_body: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)

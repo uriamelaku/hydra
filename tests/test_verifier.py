@@ -52,6 +52,30 @@ async def test_finding_is_dropped_when_check_fails() -> None:
     assert kept == []
 
 
+async def test_check_sends_headers_and_json_body() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth_header"] = request.headers.get("authorization")
+        seen["body"] = request.read()
+        return httpx.Response(200, text="updated")
+
+    check = ProofCheck(
+        method="POST",
+        path="/api/account/email",
+        expect_status=200,
+        expect_contains="updated",
+        headers={"Authorization": "Bearer test-token"},
+        json_body={"email": "new@example.com"},
+    )
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+    assert len(kept) == 1
+    assert seen["auth_header"] == "Bearer test-token"
+    assert b"new@example.com" in seen["body"]  # type: ignore[operator]
+
+
 async def test_finding_without_check_is_dropped() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="anything")

@@ -51,15 +51,19 @@ class Verifier:
     ) -> bool:
         """Run the finding's check and report whether it matched expectations."""
 
-        if finding.check is None:
+        check = finding.check
+        if check is None:
             return False
         try:
             response = await client.request(
-                finding.check.method, target.location.rstrip("/") + finding.check.path
+                check.method,
+                target.location.rstrip("/") + check.path,
+                headers=check.headers,
+                json=check.json_body,
             )
         except httpx.HTTPError:
             return False
-        return _matches(finding.check, response)
+        return _matches(check, response)
 
 
 def _matches(check: ProofCheck, response: httpx.Response) -> bool:
