@@ -113,3 +113,27 @@ async def test_file_check_is_dropped_when_secret_was_removed(tmp_path) -> None:
         kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
 
     assert kept == []
+
+
+async def test_expect_header_missing_is_kept_when_still_absent() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="")
+
+    check = ProofCheck(method="GET", path="/", expect_header_missing="content-security-policy")
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+    assert len(kept) == 1
+
+
+async def test_expect_header_missing_is_dropped_when_header_was_added() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, text="", headers={"Content-Security-Policy": "default-src 'self'"}
+        )
+
+    check = ProofCheck(method="GET", path="/", expect_header_missing="content-security-policy")
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+    assert kept == []

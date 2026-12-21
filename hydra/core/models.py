@@ -77,6 +77,9 @@ class ProofCheck:
     path: str
     expect_status: int | None = None
     expect_contains: str | None = None
+    #: A response header name (lowercase) that must still be absent for the
+    #: finding to still hold, e.g. a missing security header.
+    expect_header_missing: str | None = None
     headers: dict[str, str] | None = None
     json_body: dict[str, Any] | None = None
 

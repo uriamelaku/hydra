@@ -151,6 +151,7 @@ hydra/
 │   │   ├── data_exposure.py
 │   │   ├── secrets.py
 │   │   ├── csrf.py
+│   │   ├── security_headers.py # deterministic, no LLM: missing hardening headers (CSP, HSTS, ...)
 │   │   ├── source_secrets.py   # deterministic, no LLM: regex secret scan for SOURCE targets
 │   │   └── apk_exposure.py     # deterministic, no LLM: manifest/permission exposure for APK targets
 │   │
@@ -313,6 +314,11 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 
 ### Later
 - ✅ More heads (injection, data exposure, secrets, business logic, csrf — six total).
+- ✅ Security Headers head: a seventh, deterministic (no-LLM) web head that checks the
+  fingerprinted response for standard hardening headers (CSP, HSTS, X-Frame-Options,
+  X-Content-Type-Options, Referrer-Policy, Permissions-Policy) against the OWASP Secure
+  Headers Project baseline — a recognized, well-defined check, so it's a lookup rather
+  than a model call, same reasoning as `source_secrets`/`apk_exposure`.
 - ✅ APK target groundwork (ties directly to Appdome's world) — manifest/permission
   exposure via androguard, unit-tested against a hand-built manifest tree; not yet
   smoke-tested against a real compiled `.apk` (needs Android build tooling or network

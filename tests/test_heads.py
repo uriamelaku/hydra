@@ -27,8 +27,15 @@ async def test_head_applies_only_when_reachable(head: Attacker) -> None:
     assert not head.applies_to(_recon(reachable=False))
 
 
-@pytest.mark.parametrize("head", default_heads(), ids=lambda head: head.name)
+@pytest.mark.parametrize(
+    "head",
+    [head for head in default_heads() if isinstance(head, LLMAttacker)],
+    ids=lambda head: head.name,
+)
 async def test_head_produces_a_structured_finding(head: Attacker) -> None:
+    """Deterministic heads (e.g. security_headers) have their own dedicated tests —
+    this one is specifically about the model-driven path through MockClient."""
+
     llm = MockClient(scripts=DEMO_SCRIPTS)
     async with httpx.AsyncClient() as client:
         findings = await head.run(_TARGET, _recon(reachable=True), EventBus(), llm, client)

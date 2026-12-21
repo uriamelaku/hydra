@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from hydra.attackers import default_heads
+from hydra.attackers.base import LLMAttacker
 from hydra.chaining import Chainer
 from hydra.core.events import EventBus
 from hydra.llm.prompts import PROMPT_REGISTRY, PromptRegistry, PromptTemplate
@@ -35,9 +36,15 @@ def test_reregistering_a_version_replaces_it_and_stays_latest() -> None:
 
 
 def test_every_default_head_and_the_chainer_are_registered() -> None:
-    """Constructing the real heads and chainer populates the shared registry."""
+    """Constructing every LLM-driven head and the chainer populates the registry.
+
+    Deterministic heads (e.g. security_headers) never ask the model anything,
+    so they have no (system, task) prompt to register.
+    """
 
     for head in default_heads():
+        if not isinstance(head, LLMAttacker):
+            continue
         template = PROMPT_REGISTRY.get(head.name)
         assert template.system == head.system
         assert template.user == head.task

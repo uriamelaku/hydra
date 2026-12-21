@@ -34,6 +34,7 @@ _CHECK_SCHEMA: dict[str, Any] = {
         "path": {"type": "string"},
         "expect_status": {"type": "integer"},
         "expect_contains": {"type": "string"},
+        "expect_header_missing": {"type": "string"},
         "headers": {"type": "object"},
         "json_body": {"type": "object"},
     },
@@ -220,6 +221,7 @@ def _parse_check(raw: Any) -> ProofCheck | None:
         path=str(raw["path"]),
         expect_status=_as_int(raw.get("expect_status")),
         expect_contains=_as_str_or_none(raw.get("expect_contains")),
+        expect_header_missing=_as_str_or_none(raw.get("expect_header_missing")),
         headers=_as_str_dict_or_none(raw.get("headers")),
         json_body=raw.get("json_body") if isinstance(raw.get("json_body"), dict) else None,
     )

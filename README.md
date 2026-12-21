@@ -4,13 +4,13 @@
 
 **An autonomous, target-agnostic security testing agent.**
 Point it at a web app, a source directory, or an Android APK you own. It
-discovers what the target is, attacks it from six angles at once (or scans it
+discovers what the target is, attacks it from seven angles at once (or scans it
 deterministically, for source/APK targets), verifies every finding by
 re-running it, chains related findings into real attack narratives, and hands
 you a report.
 
 ```
-Found 6/6 planted vulnerabilities, 0 false positives, in 0.1s.
+Found 7/7 planted vulnerabilities, 0 false positives, in 0.1s.
 ```
 
 That number comes from `evals/score.py` running against the vulnerable demo
@@ -138,7 +138,7 @@ allow:
 Hydra currently supports three target kinds:
 
 - **`web`** (default) — a running web app / API, attacked by the six LLM
-  heads below.
+  heads below plus one deterministic head (`security_headers`).
 - **`source`** — a local source directory, scanned by a **deterministic**
   secret-detection head that never calls the model (hardcoded AWS keys,
   Stripe-style keys, private key blocks, Slack tokens, generic API key
@@ -177,9 +177,13 @@ push protection.)
 | `secrets` | API keys and credentials shipped to clients |
 | `business_logic` | Invalid operations a real app shouldn't accept |
 | `csrf` | State-changing requests with no anti-CSRF protection |
+| `security_headers` | Missing hardening headers (CSP, HSTS, X-Frame-Options, ...) |
 
-Adding a head is one small file in [`hydra/attackers/`](hydra/attackers) — see
-`LLMAttacker` in [`base.py`](hydra/attackers/base.py). Nothing else changes.
+Adding an LLM-driven head is one small file in [`hydra/attackers/`](hydra/attackers)
+— see `LLMAttacker` in [`base.py`](hydra/attackers/base.py). Nothing else changes.
+A check with a single, well-defined right answer (like `security_headers`) instead
+subclasses `Attacker` directly and skips the model entirely — see
+[`security_headers.py`](hydra/attackers/security_headers.py).
 
 ## Verification — no finding ships unverified
 
@@ -190,7 +194,7 @@ check live. A finding that doesn't reproduce never reaches the report.
 ## Evals
 
 [`evals/score.py`](evals/score.py) runs Hydra against the bundled
-[vulnerable demo app](demo/vulnerable_app.py) — which has five **known,
+[vulnerable demo app](demo/vulnerable_app.py) — which has seven **known,
 intentionally planted** vulnerabilities, one per head — and scores the
 verified findings against that list:
 
@@ -200,13 +204,14 @@ python -m evals.score
 ```
 
 ```
-Found 6/6 planted vulnerabilities:
+Found 7/7 planted vulnerabilities:
   [x] p1: broken access control on /api/users/{id}
   [x] p2: SQL injection in /api/search
   [x] p3: publicly readable /config.json
   [x] p4: hardcoded API key in /static/app.js
   [x] p5: negative-amount transfer accepted
   [x] p6: account email change accepted with no anti-CSRF token
+  [x] p7: no hardening headers (CSP, HSTS, X-Frame-Options, etc.) are ever set
 
 Run time: 0.1s
 ```

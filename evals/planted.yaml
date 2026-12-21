@@ -23,3 +23,6 @@ planted:
   - id: p6
     head: csrf
     description: account email change accepted with no anti-CSRF token
+  - id: p7
+    head: security_headers
+    description: no hardening headers (CSP, HSTS, X-Frame-Options, etc.) are ever set

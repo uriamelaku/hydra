@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,8 +77,22 @@ def _score(planted: list[PlantedVuln], found_heads: list[str]) -> None:
         print(f"  [x] {vuln.id}: {vuln.description}")
     for vuln in missed:
         print(f"  [ ] {vuln.id}: {vuln.description}  (MISSED)")
-    if remaining:
-        print(f"\n{len(remaining)} extra finding(s) not in the planted list: {remaining}")
+    extra = _grouped_with_counts(remaining)
+    if extra:
+        print(f"\n{len(extra)} extra head(s) not in the planted list: {extra}")
+
+
+def _grouped_with_counts(heads: list[str]) -> list[str]:
+    """Collapse repeated head names into one 'name (xN)' entry each.
+
+    A single planted bug is matched by one finding, but a deterministic head
+    like security_headers can legitimately raise several findings for that
+    one bug (one per missing header) — those shouldn't look like N separate
+    unexpected heads.
+    """
+
+    counts = Counter(heads)
+    return [name if count == 1 else f"{name} (x{count})" for name, count in counts.items()]
 
 
 async def main() -> None:

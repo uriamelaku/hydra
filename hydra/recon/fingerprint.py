@@ -8,7 +8,7 @@ fingerprint and an event saying so.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -24,6 +24,10 @@ class Fingerprint:
     status: int | None = None
     server: str | None = None
     powered_by: str | None = None
+    #: Every response header, lowercase keys. httpx.Headers is itself
+    #: case-insensitive, but a plain dict isn't, so lowercasing here means
+    #: any later lookup (e.g. security_headers) never has to think about it.
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 async def fingerprint(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Fingerprint:
@@ -45,6 +49,7 @@ async def fingerprint(target: Target, bus: EventBus, client: httpx.AsyncClient) 
         status=response.status_code,
         server=response.headers.get("server"),
         powered_by=response.headers.get("x-powered-by"),
+        headers={key.lower(): value for key, value in response.headers.items()},
     )
     await bus.emit(
         "recon.fingerprint.done",
