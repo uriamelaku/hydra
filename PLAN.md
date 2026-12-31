@@ -177,7 +177,7 @@ hydra/
 │   └── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
 │
 ├── evals/
-│   ├── planted.md              # the list of known planted vulns we score against
+│   ├── planted.yaml              # the list of known planted vulns we score against
 │   └── score.py                # compare findings against planted, print metrics
 │
 ├── tests/
@@ -288,7 +288,7 @@ This is a first-class feature, not an afterthought.
 
 ## 9. Evals & metrics
 
-- We keep a target with a **known** set of planted vulnerabilities (`evals/planted.md`).
+- We keep a target with a **known** set of planted vulnerabilities (`evals/planted.yaml`).
 - After a run, `evals/score.py` compares Hydra's verified findings to the planted list
   and prints: **found / missed / false-positives**, plus run time and estimated cost.
 - The headline we are working toward: *"found 13/15 planted, 0 false positives,
@@ -353,10 +353,22 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ Windows portability: project-owned HTML (dashboard page, report template, the
   report itself) is read/written with an explicit `encoding="utf-8"`, since Windows'
   default text encoding is the locale code page, not UTF-8.
-- Still open: a public "break-the-clock" leaderboard (optional, fun); a real external
-  authorized target; and confirming a real (non-mock) model run end-to-end (blocked
-  so far only by sandbox network restrictions on api.openai.com — the plumbing for
-  it is built and unit-tested).
+- Still open:
+  - Confirming a real (non-mock) model run end-to-end (blocked so far only by sandbox
+    network restrictions on api.openai.com — the plumbing is built and unit-tested;
+    in progress locally).
+  - Two "wow"-factor visuals from §7/§9 that were simplified during building and never
+    circled back to: the report's attack-chain section is a plain text arrow-chain
+    (`A → B → C` + narrative), not a drawn graph; the live dashboard animates pipeline
+    *stages* lighting up, not individual agent/attack-chain nodes growing. Functionally
+    nothing is missing (the chain data and every event are there to render either way) —
+    this is presentation polish for a demo, not an engineering gap.
+  - Saved-event-log replay (§7's "replay a saved event log to reproduce a run, useful
+    for demos and recording a video") was never built — today only a live run streams
+    events; there's no record/replay mode.
+  - A real external, authorized target (deliberately not done — no authorization exists
+    yet).
+  - A public "break-the-clock" leaderboard (optional, fun, not required).
 
 ---
 
