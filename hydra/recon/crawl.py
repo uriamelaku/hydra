@@ -26,6 +26,9 @@ _MAX_PAGES = 25
 # links can't open an unbounded number of connections to the target.
 _MAX_CONCURRENT_REQUESTS = 5
 
+# How servers label JavaScript, e.g. text/javascript or application/x-javascript.
+_SCRIPT_CONTENT_TYPES = ("javascript", "ecmascript")
+
 
 @dataclass(frozen=True, slots=True)
 class FormInfo:
@@ -38,11 +41,24 @@ class FormInfo:
 
 @dataclass(slots=True)
 class CrawlResult:
-    """Everything the crawl discovered: pages, query parameters, and forms."""
+    """Everything the crawl discovered: pages, scripts, query parameters, and forms.
+
+    `paths` holds both pages and scripts, because everything in it is read again
+    when responses are sampled. `scripts` names the ones that are JavaScript.
+    """
 
     paths: list[str] = field(default_factory=list)
+    scripts: list[str] = field(default_factory=list)
     query_params: list[str] = field(default_factory=list)
     forms: list[FormInfo] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _FetchedPage:
+    """One readable response: its text, and whether that text is JavaScript."""
+
+    text: str
+    is_script: bool
 
 
 class _PageLinks(HTMLParser):
@@ -96,6 +112,7 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
     origin = _origin_of(target.location)
     frontier = [target.location]
     visited: set[str] = set()
+    discovered = {target.location}
     result = CrawlResult()
     query_params: set[str] = set()
     semaphore = asyncio.Semaphore(_MAX_CONCURRENT_REQUESTS)
@@ -108,7 +125,7 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
         visited.update(batch)
 
         pages = await asyncio.gather(
-            *(_fetch_html_limited(url, client, semaphore) for url in batch)
+            *(_fetch_page_limited(url, client, semaphore) for url in batch)
         )
 
         next_frontier: list[str] = []
@@ -119,9 +136,13 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
             path = _path_of(url)
             if path not in result.paths:
                 result.paths.append(path)
+            if page.is_script:
+                if path not in result.scripts:
+                    result.scripts.append(path)
+                continue
 
             links = _PageLinks()
-            links.feed(page)
+            links.feed(page.text)
 
             for href in links.links:
                 absolute = urljoin(url, href)
@@ -129,6 +150,7 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
                     continue
                 query_params.update(_query_param_names(absolute))
                 clean = absolute.split("#", 1)[0]
+                discovered.add(clean)
                 if clean not in visited:
                     next_frontier.append(clean)
 
@@ -141,21 +163,36 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
         frontier = next_frontier
 
     result.query_params = sorted(query_params)
+    limits = _limits_reached(unread_count=len(discovered - visited))
+    page_count = len(result.paths) - len(result.scripts)
+    summary = (
+        f"crawled {page_count} page(s), {len(result.scripts)} script(s), "
+        f"{len(result.forms)} form(s), {len(result.query_params)} parameter name(s)"
+    )
     await bus.emit(
         "recon.crawl.done",
-        f"crawled {len(result.paths)} page(s), {len(result.forms)} form(s), "
-        f"{len(result.query_params)} parameter name(s)",
+        "; ".join([summary, *limits]),
         paths=result.paths,
+        scripts=result.scripts,
         forms=len(result.forms),
         params=result.query_params,
+        limits=limits,
     )
     return result
 
 
-async def _fetch_html_limited(
+def _limits_reached(unread_count: int) -> list[str]:
+    """Describe the page limit if it left discovered links unread."""
+
+    if unread_count == 0:
+        return []
+    return [f"stopped at the {_MAX_PAGES}-page limit with {unread_count} link(s) unread"]
+
+
+async def _fetch_page_limited(
     url: str, client: httpx.AsyncClient, semaphore: asyncio.Semaphore
-) -> str | None:
-    """Fetch a URL under the concurrency limit; return its body if it's HTML."""
+) -> _FetchedPage | None:
+    """Fetch a URL under the concurrency limit; return it if it's HTML or JavaScript."""
 
     async with semaphore:
         try:
@@ -163,9 +200,16 @@ async def _fetch_html_limited(
         except (httpx.HTTPError, ScopeError):
             return None
     content_type = response.headers.get("content-type", "")
-    if response.status_code != httpx.codes.OK or "html" not in content_type:
+    is_script = is_script_content_type(content_type)
+    if response.status_code != httpx.codes.OK or not (is_script or "html" in content_type):
         return None
-    return response.text
+    return _FetchedPage(text=response.text, is_script=is_script)
+
+
+def is_script_content_type(content_type: str) -> bool:
+    """True if a content-type header names JavaScript."""
+
+    return any(name in content_type.lower() for name in _SCRIPT_CONTENT_TYPES)
 
 
 def _origin_of(url: str) -> tuple[str, str]:

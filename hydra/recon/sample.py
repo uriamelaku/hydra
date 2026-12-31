@@ -29,6 +29,9 @@ from hydra.core.events import EventBus
 from hydra.core.models import Target
 from hydra.core.scope import ScopeError
 from hydra.recon.api_schema import ApiEndpoint
+from hydra.recon.crawl import is_script_content_type
+from hydra.recon.redact import MASKED_TOKEN, REDACTED
+from hydra.recon.redact import redact as redact
 
 # How many characters of each response body to keep. Enough to reveal the shape
 # of the response and any telltale markers, without shipping whole pages.
@@ -39,18 +42,16 @@ _MAX_SNIPPET_CHARS = 300
 _MAX_SAMPLES = 15
 _MAX_CONCURRENT_REQUESTS = 5
 
-# Secret shapes to blank out, keeping a short recognizable prefix so a head can
-# still prove "a key like this is exposed" without the key itself being sent on.
-_TOKEN_PREFIXES = ("sk_live_", "sk_test_", "ghp_", "AKIA", "xoxb-", "xoxp-")
+# Scripts get their own slots, so a long list of endpoints cannot crowd them out.
+_MAX_SCRIPT_SAMPLES = 5
+_SCRIPT_SUFFIXES = (".js", ".mjs")
 
-# JSON-ish "secret-name": "value" pairs whose value should be blanked out.
-_SECRET_VALUE = re.compile(
-    r'("(?:[^"]*(?:secret|password|passwd|token|api[_-]?key|private[_-]?key)[^"]*)"\s*:\s*")'
-    r'([^"]+)(")',
-    re.IGNORECASE,
-)
-
-_REDACTED = "<redacted>"
+# A secret usually sits deep inside a script, far past the snippet limit. These
+# bound the short excerpts added around the secrets that were masked there.
+_MAX_EXCERPTS = 5
+_EXCERPT_CHARS_BEFORE = 80
+_EXCERPT_CHARS_AFTER = 20
+_EXCERPT_SEPARATOR = " ... "
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +80,12 @@ async def sample_responses(
 
     await bus.emit("recon.sample.started", f"sampling responses from {target.location}")
 
-    concrete = _paths_to_sample(endpoints, paths)[:_MAX_SAMPLES]
+    candidates = _paths_to_sample(endpoints, paths)
+    pages = [path for path in candidates if not path.endswith(_SCRIPT_SUFFIXES)]
+    scripts = [path for path in candidates if path.endswith(_SCRIPT_SUFFIXES)]
+    concrete = pages[:_MAX_SAMPLES] + scripts[:_MAX_SCRIPT_SAMPLES]
+    limits = _limits_reached(len(pages), len(scripts))
+
     semaphore = asyncio.Semaphore(_MAX_CONCURRENT_REQUESTS)
     results = await asyncio.gather(
         *(_sample_one(target.location, path, client, semaphore) for path in concrete)
@@ -88,10 +94,22 @@ async def sample_responses(
 
     await bus.emit(
         "recon.sample.done",
-        f"sampled {len(samples)} response(s)",
+        "; ".join([f"sampled {len(samples)} response(s)", *limits]),
         count=len(samples),
+        limits=limits,
     )
     return samples
+
+
+def _limits_reached(page_count: int, script_count: int) -> list[str]:
+    """Describe each sampling limit that left something unread."""
+
+    limits: list[str] = []
+    if page_count > _MAX_SAMPLES:
+        limits.append(f"sampled only {_MAX_SAMPLES} of {page_count} readable paths")
+    if script_count > _MAX_SCRIPT_SAMPLES:
+        limits.append(f"sampled only {_MAX_SCRIPT_SAMPLES} of {script_count} scripts")
+    return limits
 
 
 def _paths_to_sample(endpoints: list[ApiEndpoint], paths: list[str]) -> list[str]:
@@ -122,29 +140,41 @@ async def _sample_one(
             response = await client.get(base.rstrip("/") + path)
         except (httpx.HTTPError, httpx.InvalidURL, ScopeError):
             return None
+    # Mask first: cutting first could split a secret so its pattern no longer matches.
+    masked = redact(response.text)
     return ResponseSample(
         method="GET",
         path=path,
         status=response.status_code,
-        # Mask first: cutting first could split a secret so its pattern no longer matches.
-        snippet=redact(response.text)[:_MAX_SNIPPET_CHARS],
+        snippet=_script_snippet(masked) if _is_script(response) else masked[:_MAX_SNIPPET_CHARS],
     )
 
 
-def redact(text: str) -> str:
-    """Blank out credential-shaped substrings, keeping a recognizable marker.
+def _is_script(response: httpx.Response) -> bool:
+    """True if the response is served as JavaScript."""
 
-    A value like ``sk_live_ABC123`` becomes ``sk_live_<redacted>`` and a
-    ``"password": "hunter2"`` pair keeps its name but loses its value, so a head
-    still learns a secret of that shape is present without the secret itself
-    being carried any further.
+    return is_script_content_type(response.headers.get("content-type", ""))
+
+
+def _script_snippet(masked: str) -> str:
+    """Return the start of a masked script plus excerpts around its later secrets.
+
+    Keys with a known prefix come first: they are the surest sign of a real secret.
     """
 
-    masked = _SECRET_VALUE.sub(rf"\1{_REDACTED}\3", text)
-    for prefix in _TOKEN_PREFIXES:
-        masked = re.sub(
-            re.escape(prefix) + r"[A-Za-z0-9_\-]+",
-            prefix + _REDACTED,
-            masked,
-        )
-    return masked
+    snippet = masked[:_MAX_SNIPPET_CHARS]
+    known_keys = [match.end() for match in MASKED_TOKEN.finditer(masked)]
+    all_secrets = [match.end() for match in re.finditer(re.escape(REDACTED), masked)]
+
+    excerpts: list[str] = []
+    covered_ends: list[int] = []
+    for end in dict.fromkeys(known_keys + all_secrets):
+        if len(excerpts) == _MAX_EXCERPTS:
+            break
+        already_shown = any(0 <= shown - end <= _EXCERPT_CHARS_BEFORE for shown in covered_ends)
+        if end <= _MAX_SNIPPET_CHARS or already_shown:
+            continue
+        start = max(0, end - len(REDACTED) - _EXCERPT_CHARS_BEFORE)
+        excerpts.append(masked[start : end + _EXCERPT_CHARS_AFTER])
+        covered_ends.append(end)
+    return _EXCERPT_SEPARATOR.join([snippet, *excerpts])

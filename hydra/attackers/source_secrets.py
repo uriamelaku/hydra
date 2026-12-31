@@ -50,7 +50,7 @@ _PATTERNS: tuple[_SecretPattern, ...] = (
     ),
     _SecretPattern(
         "Generic API key assignment",
-        re.compile(r"(?i)api[_-]?key\s*[:=]\s*['\"][A-Za-z0-9_\-]{16,}['\"]"),
+        re.compile(r"(?i:api[_-]?key)\s*[:=]\s*['\"][A-Za-z0-9_\-]{16,}['\"]"),
         "CWE-798 Use of Hard-coded Credentials",
     ),
 )
@@ -86,24 +86,50 @@ async def scan_for_secrets(recon: SourceReconResult, bus: EventBus) -> list[Find
 
 
 def _scan_file(file_path: Path, start_index: int) -> list[Finding]:
-    """Scan one file line by line and return any secrets it reveals."""
+    """Scan one file and return every secret it reveals, in line order."""
 
     try:
         text = file_path.read_text(errors="ignore")
     except OSError:
         return []
 
-    findings: list[Finding] = []
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        for pattern in _PATTERNS:
-            match = pattern.regex.search(line)
-            if match:
-                index = start_index + len(findings) + 1
-                findings.append(_to_finding(pattern, file_path, line_number, index))
-    return findings
+    # Keyed by position in the file, so findings read top to bottom.
+    matches = sorted(
+        (
+            (match.start(), pattern_index, occurrence)
+            for pattern_index, pattern in enumerate(_PATTERNS)
+            for occurrence, match in enumerate(pattern.regex.finditer(text), start=1)
+        ),
+    )
+    return [
+        _to_finding(
+            _PATTERNS[pattern_index],
+            file_path,
+            line_number=text.count("\n", 0, position) + 1,
+            occurrence=occurrence,
+            index=start_index + offset,
+        )
+        for offset, (position, pattern_index, occurrence) in enumerate(matches, start=1)
+    ]
 
 
-def _to_finding(pattern: _SecretPattern, file_path: Path, line_number: int, index: int) -> Finding:
+def _occurrence_regex(pattern: _SecretPattern, occurrence: int) -> str:
+    """Return a regex that matches a file only if it holds that many such secrets.
+
+    Two secrets of one type in one file need two different proofs, or they look
+    like the same finding said twice. Counting tells them apart without ever
+    writing a secret's value into the proof. The atomic group `(?>...)` keeps the
+    search linear when the file no longer holds enough of them.
+    """
+
+    if occurrence == 1:
+        return pattern.regex.pattern
+    return rf"\A(?s:(?>.*?(?:{pattern.regex.pattern})){{{occurrence}}})"
+
+
+def _to_finding(
+    pattern: _SecretPattern, file_path: Path, *, line_number: int, occurrence: int, index: int
+) -> Finding:
     """Build a Finding whose proof is re-reading the file for the pattern."""
 
     return Finding(
@@ -118,6 +144,6 @@ def _to_finding(pattern: _SecretPattern, file_path: Path, line_number: int, inde
             "the environment instead."
         ),
         standard=pattern.standard,
-        check=FileCheck(file_path=str(file_path), pattern=pattern.regex.pattern),
+        check=FileCheck(file_path=str(file_path), pattern=_occurrence_regex(pattern, occurrence)),
         verified=False,
     )

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from hydra.core.events import EventBus
 from hydra.core.models import ApkCheck, Finding, Severity
-from hydra.recon.apk import APKReconResult
+from hydra.recon.apk import APKReconResult, ExposedComponent
 
 _HEAD_NAME = "apk_exposure"
 
@@ -90,15 +90,23 @@ def _manifest_findings(recon: APKReconResult, apk_path: str) -> list[Finding]:
         )
 
     if recon.uses_cleartext_traffic:
+        by_default = recon.cleartext_allowed_by_default
+        reason = (
+            "does not set android:usesCleartextTraffic, and its target Android version "
+            "allows plaintext HTTP by default"
+            if by_default
+            else "permits plaintext HTTP"
+        )
         findings.append(
             _finding(
                 recon,
                 apk_path,
                 condition_id="uses_cleartext_traffic",
-                title="android:usesCleartextTraffic is enabled",
+                title="Cleartext traffic is allowed by default"
+                if by_default
+                else "android:usesCleartextTraffic is enabled",
                 severity=Severity.MEDIUM,
-                evidence=f"{recon.package} permits plaintext HTTP, exposing traffic to "
-                "on-path interception.",
+                evidence=f"{recon.package} {reason}, exposing traffic to on-path interception.",
                 recommendation="Set usesCleartextTraffic to false and move all endpoints to "
                 "HTTPS, or scope cleartext exceptions with a network security config.",
                 standard="CWE-319 Cleartext Transmission of Sensitive Information",
@@ -106,7 +114,7 @@ def _manifest_findings(recon: APKReconResult, apk_path: str) -> list[Finding]:
         )
 
     for component in recon.exported_components:
-        if component.has_permission_guard:
+        if not _is_unguarded(component):
             continue
         severity = Severity.HIGH if component.kind == "provider" else Severity.MEDIUM
         findings.append(
@@ -116,8 +124,8 @@ def _manifest_findings(recon: APKReconResult, apk_path: str) -> list[Finding]:
                 condition_id=f"exported:{component.kind}:{component.name}",
                 title=f"Exported {component.kind} {component.name} has no permission guard",
                 severity=severity,
-                evidence=f"{component.name} ({component.kind}) is exported and declares no "
-                "android:permission, so any app on the device can reach it.",
+                evidence=f"{component.name} ({component.kind}) is exported without a "
+                "permission that keeps other apps out, so any app on the device can reach it.",
                 recommendation='Set android:exported="false" if the component is not meant '
                 "for other apps, or guard it with a signature-level permission.",
                 standard="CWE-926 Improper Export of Android Application Components",
@@ -174,6 +182,12 @@ def _finding(
     )
 
 
+def _is_unguarded(component: ExposedComponent) -> bool:
+    """True if other apps can reach the component and it isn't just the launcher."""
+
+    return not component.has_permission_guard and not component.is_launcher
+
+
 def condition_holds(recon: APKReconResult, condition_id: str) -> bool:
     """Re-check whether a previously found condition is still true.
 
@@ -190,7 +204,7 @@ def condition_holds(recon: APKReconResult, condition_id: str) -> bool:
     if condition_id.startswith("exported:"):
         _, kind, name = condition_id.split(":", 2)
         return any(
-            component.kind == kind and component.name == name and not component.has_permission_guard
+            component.kind == kind and component.name == name and _is_unguarded(component)
             for component in recon.exported_components
         )
     if condition_id.startswith("permission:"):

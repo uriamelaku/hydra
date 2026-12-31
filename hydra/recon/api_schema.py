@@ -70,20 +70,38 @@ async def discover_endpoints(
     for url, document in zip(urls, documents, strict=True):
         if document is None:
             continue
-        endpoints = parse_endpoints(document, url)
+        documented = _all_endpoints(document, url)
+        endpoints = documented[:_MAX_ENDPOINTS]
+        limits = _limits_reached(len(documented))
+        summary = f"{url} documents {len(documented)} endpoint(s) on this target"
         await bus.emit(
             "recon.api_schema.done",
-            f"{url} documents {len(endpoints)} endpoint(s) on this target",
+            "; ".join([summary, *limits]),
             endpoints=[f"{endpoint.method} {endpoint.path}" for endpoint in endpoints],
+            limits=limits,
         )
         return endpoints
 
-    await bus.emit("recon.api_schema.done", "no API schema found", endpoints=[])
+    await bus.emit("recon.api_schema.done", "no API schema found", endpoints=[], limits=[])
     return []
 
 
 def parse_endpoints(document: dict[str, Any], document_url: str) -> list[ApiEndpoint]:
-    """Extract the same-origin endpoints from an OpenAPI 3 or Swagger 2 document."""
+    """Extract the same-origin endpoints of a document, up to the endpoint limit."""
+
+    return _all_endpoints(document, document_url)[:_MAX_ENDPOINTS]
+
+
+def _limits_reached(documented_count: int) -> list[str]:
+    """Describe the endpoint limit if the document lists more than we keep."""
+
+    if documented_count <= _MAX_ENDPOINTS:
+        return []
+    return [f"kept only {_MAX_ENDPOINTS} of {documented_count} documented endpoints"]
+
+
+def _all_endpoints(document: dict[str, Any], document_url: str) -> list[ApiEndpoint]:
+    """Extract every same-origin endpoint from an OpenAPI 3 or Swagger 2 document."""
 
     endpoints: list[ApiEndpoint] = []
     for path, raw_path_item in _as_dict(document.get("paths")).items():
@@ -97,7 +115,7 @@ def parse_endpoints(document: dict[str, Any], document_url: str) -> list[ApiEndp
                 continue
             inputs = tuple(dict.fromkeys(_inputs_of(document, path_item, operation)))
             endpoints.append(ApiEndpoint(method.upper(), prefix + path, inputs))
-    return endpoints[:_MAX_ENDPOINTS]
+    return endpoints
 
 
 async def _fetch_schema(url: str, client: httpx.AsyncClient) -> dict[str, Any] | None:

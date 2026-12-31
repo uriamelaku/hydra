@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from hydra.core.events import EventBus
+from hydra.core.events import Event, EventBus
 from hydra.core.models import Target, TargetKind
 from hydra.recon.crawl import crawl
 
@@ -74,3 +74,35 @@ async def test_crawl_ignores_forms_that_submit_off_site() -> None:
 
     assert result.forms == []
     assert result.query_params == []
+
+
+async def test_crawl_keeps_served_scripts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/app.js":
+            script = "const link = '<a href=\"/not-a-link\">';"
+            return httpx.Response(200, text=script, headers={"content-type": "text/javascript"})
+        page = '<script src="/app.js?v=3"></script>'
+        return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await crawl(_TARGET, EventBus(), client)
+
+    assert result.scripts == ["/app.js"]
+    assert result.paths == ["/", "/app.js"]
+
+
+async def test_crawl_reports_the_page_limit_only_when_links_were_left_unread() -> None:
+    async def limits_for(link_count: int) -> list[str]:
+        page = "".join(f'<a href="/page{number}">x</a>' for number in range(link_count))
+        transport = httpx.MockTransport(
+            lambda _: httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        )
+        events: list[Event] = []
+        bus = EventBus()
+        bus.subscribe(events.append)
+        async with httpx.AsyncClient(transport=transport) as client:
+            await crawl(_TARGET, bus, client)
+        return events[-1].data["limits"]
+
+    assert await limits_for(24) == []
+    assert await limits_for(30) == ["stopped at the 25-page limit with 6 link(s) unread"]
