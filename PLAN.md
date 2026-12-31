@@ -375,23 +375,10 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ Windows portability: project-owned HTML (dashboard page, report template, the
   report itself) is read/written with an explicit `encoding="utf-8"`, since Windows'
   default text encoding is the locale code page, not UTF-8.
-- Still open:
-  - Confirming a real (non-mock) model run end-to-end (blocked so far only by sandbox
-    network restrictions on api.openai.com — the plumbing is built and unit-tested;
-    in progress locally).
-  - Two "wow"-factor visuals from §7/§9 that were simplified during building and never
-    circled back to: the report's attack-chain section is a plain text arrow-chain
-    (`A → B → C` + narrative), not a drawn graph; the live dashboard animates pipeline
-    *stages* lighting up, not individual agent/attack-chain nodes growing. Functionally
-    nothing is missing (the chain data and every event are there to render either way) —
-    this is presentation polish for a demo, not an engineering gap.
-  - Saved-event-log replay (§7's "replay a saved event log to reproduce a run, useful
-    for demos and recording a video") was never built — today only a live run streams
-    events; there's no record/replay mode.
-  - A real external, authorized target (deliberately not done — no authorization exists
-    yet).
-  - A public "break-the-clock" leaderboard (optional, fun, not required).
-
+- Still open work is no longer tracked as scattered bullets here. It is organized,
+  de-duplicated and ordered into a single prioritized roadmap in **§13**, which
+  folds in the three parallel coverage reviews that preceded it. §13 is the source
+  of truth for what to build next and in what order.
 ---
 
 ## 11. Tech stack
@@ -414,3 +401,285 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - Exact OpenAI model per task (a cheaper model for routing, a stronger one for analysis?).
 - How far to push dynamic execution of web targets vs. request-level probing in week 1.
 - Report styling — plain and clean first; polish later.
+
+---
+
+## 13. Honest review & the single prioritized roadmap
+
+This section is the **source of truth for what to build next and in what order**.
+It was written after reading the full codebase, after a real-model run against a
+locally-hosted, intentionally-vulnerable practice API, and after three parallel
+coverage reviews — one on the classic web/API classes, one on the harder
+multi-step and authenticated attacks, and one on everything around the web app
+(exposed secrets, dependencies and supply chain, cloud/infra, mobile apps, the
+browser side, and discovery depth). Those three reviews and the earlier separate
+roadmap are now **folded into this one plan and superseded by it** (see the note
+at the end of this section). It replaces the scattered "still open" bullets in §10.
+
+The verdict up front: **the architecture is good and mostly done; the testing
+depth is shallow, and depth — not structure — is what's missing.** Hydra today
+is an excellent single-request, unauthenticated scanner with a clean pipeline.
+A tool worth trusting has to stop crying wolf, log in, and carry state across
+several steps. None of those three are true yet, and everything below is ordered
+around fixing them before adding breadth.
+
+### 13.1 What already works (do not rebuild)
+
+These are solid and should be treated as the stable base:
+
+- The **scope gate** (`core/scope.py` + `core/http_client.py`): checked on every
+  request and redirect hop, local-only by default, no bypass. Keep this exactly
+  as strict — every improvement below must still pass through it.
+- The **swappable LLM layer** (`llm/`): two real providers behind one interface,
+  shared retry, schema validation with self-correction, versioned prompt
+  registry, token/cost accounting, opt-in cache. This is production-grade
+  plumbing and is ready to carry heavier use.
+- The **deterministic heads** (`security_headers`, `source_secrets`,
+  `apk_exposure`): correct, fast, no model cost, re-verifiable. The right pattern
+  for any check with one well-defined answer — most of the new breadth below
+  follows it.
+- **Event bus + two UIs, dedup, SARIF, per-run reports, demo-mode honesty.**
+  Clean separation; nothing here is holding the tool back.
+
+### 13.2 What the real run actually showed
+
+Run against the practice API with a real model, the output was:
+
+- **One arguably-real finding** (excessive data exposure in an order response).
+- **Two false positives**: endpoints that returned `401 Unauthorized` were
+  reported as "Missing Authentication" / "Unauthorized Access" findings. A `401`
+  is the server *correctly refusing* — reporting it as a hole is backwards.
+- Everything else was the deterministic `security_headers` head.
+- **Every genuinely interesting class the target is built to teach was missed** —
+  broken object/function-level authorization, mass assignment, token forgery,
+  SSRF, injection, rate-limiting — because all of them live behind a login and
+  require more than one request to prove.
+
+Two root causes explain almost all of this, and they drive the order of the plan:
+
+1. **Hydra never authenticates.** The heads only ever see what an anonymous
+   visitor sees, so on any real app the entire authenticated surface — i.e. the
+   interesting part — is invisible, and what's left is public pages and refusals.
+2. **A "proof" is a single request, and "verified" only means "reproduced".**
+   The verifier (`verify/verifier.py`) re-sends the one request and checks the
+   status/body/header matched what the model predicted. It confirms the request
+   *reproduces*; it does **not** confirm the response *demonstrates a security
+   failure*. A model that predicts `401` gets its `401`, so the finding is
+   "verified" and kept. Reproducibility is not the same as vulnerability.
+
+### 13.3 The gaps, ranked by how much they matter
+
+| # | Gap | Why it matters | Rough size |
+|---|-----|----------------|-----------|
+| G1 | **No authentication / session state** | Without a login the whole authenticated surface is invisible; most real findings are unreachable. Foundational — unblocks G2, G5. | Large |
+| G2 | **Single-request proofs; no multi-step / stateful attacks** | Access-control, mass assignment, reset abuse, SSRF, injection-then-read all need an ordered sequence (and often two identities). The `ProofCheck` model itself only holds one request. | Large |
+| G3 | **No false-positive discipline (reproduced ≠ vulnerable)** | The tool reports server refusals as holes. One false positive costs more trust than three real findings earn. Directly fixes what the real run got wrong. | Medium |
+| G4 | **Detection & precision are not measured on anything real** | `evals/` only scores the planted bugs in the bundled demo, in mock mode — that proves wiring, not detection. "Measured, not vibes" (§9) isn't true yet on a real target, and false positives aren't counted at all. | Medium |
+| G5 | **Narrow vulnerability-class coverage** | Current heads are mostly single-request web issues. Whole families (access-control, injection breadth, exposed secrets beyond five patterns, dependencies/supply chain, cloud/infra, mobile, the browser side) have no head or only a shallow one. | Medium (incremental) |
+| G6 | **Chaining amplifies whatever it's given** | The chainer weaves *verified* findings into narratives — including false positives — making wrong results look more convincing. Mostly resolved for free once G3 stops false positives reaching it. | Small |
+| G7 | **Only one weak model, tried once, unmeasured** | A cheap model, run once, is part of why the false positives happened. No strong-model run, no recorded cost/time/precision baseline. | Small–Medium |
+| G8 | **Cost & speed controls for heavier runs** | Usage is tracked but not bounded. Multi-step testing multiplies calls; needs a budget/cap and per-task model choice (cheap for routing, strong for judgment). | Medium |
+| G9 | **Presentation polish** | Attack-chain graphic (today a text arrow-chain), per-head live animation (today pipeline-stage animation), and run record/replay. Real but cosmetic. | Small each |
+| G10 | **Reliability against messy real targets** | Timeouts, partial responses, rate-limited targets, retries without hammering. Matters once pointed at real apps rather than the tidy demo. | Medium |
+
+### 13.4 The roadmap
+
+Ordered so each phase unlocks the next and so the trust-critical fixes land
+first. **Everything stays behind the scope gate and local-only by default**, and
+**nothing merges without review**. The guiding sequence, agreed across all three
+coverage reviews, is: *fix the small existing bugs → log in and act in steps →
+then grow breadth → polish the demo last.*
+
+#### Phase 1 — Correctness & honesty first (G3, G6, plus existing-code defects)
+
+*Smallest, highest trust-per-unit-effort; nothing new is added until this is done.*
+
+- **Reproduced ≠ vulnerable.** Before a finding can be kept, its proof must
+  demonstrate a *failure*, not a refusal: never keep a finding whose own proof
+  expects a `401`/`403`/"unauthorized" outcome, and prefer a **control
+  comparison** — the action succeeds where an anonymous or wrong-user request is
+  refused. This one change would have dropped both false positives from the real
+  run and stops the chainer (G6) from dressing them up. No new capability needed.
+- **Fix the CSRF false positive.** The current `csrf` head flags any token-less
+  state-change, but a request authenticated by a bearer token or custom header
+  (not a cookie) is not CSRF-able. Gate the head on cookie-based auth before it
+  reports. Pure precision win, tiny.
+- **Fix the known defects in the existing scanners** (found by reading the code;
+  most reproduced by direct calls). Each is small and each is a *silent miss* or a
+  *false alarm* today:
+  - The web secret-masking helper only knows a handful of key prefixes, so some
+    real key types (and DB URLs with passwords) pass through in plain text to the
+    model provider — against that module's own promise. Widen it (shared with the
+    secrets work in Phase 5).
+    Two secrets of the same type in one file collapse into one finding, because the
+    proof is only file + pattern; the second is silently dropped.
+  - A project stored under a folder literally named `build`/`dist`/`venv` is skipped
+    entirely, because the skip-directory check looks at parent folders of the
+    target too — zero files scanned, report looks clean.
+  - Linked JavaScript is fetched during crawl and then discarded (only HTML is
+    kept), so the secrets head is told to look in scripts it usually never sees.
+  - Source scans silently stop at a file-count and file-size limit without saying
+    so, so "no findings" can mean "not looked at".
+  - The APK rules misfire at the edges: the normal launcher activity is reported as
+    an unguarded export; cleartext-traffic default is judged without regard to the
+    target SDK version; any permission (even one every app gets) counts as a guard.
+- **Say what was *not* covered.** Add a coverage line to the report/run output:
+  limits reached, files skipped, hosts refused. "No findings" must never be
+  confused with "did not look".
+
+#### Phase 2 — Log in (G1 / the identity foundation)
+
+The single highest-leverage unlock. An auth step in recon that performs a
+configured register/login flow and an authenticated HTTP client that carries the
+resulting token/cookie, so heads can run both unauthenticated *and* as a real
+user. Keep it declarative and target-agnostic (a small auth profile per target,
+credentials in config/env and never committed), performed through the **same
+scoped client** so logging in is itself scope-gated. Recon should sample key
+endpoints **both anonymously and authenticated** so heads can see the difference.
+Let a proof reference an *identity* rather than a frozen token, so the verifier
+resolves a fresh credential at verify time (which also fixes token expiry).
+
+#### Phase 3 — Act in steps, as more than one identity (G2 / the stateful foundation)
+
+Generalize a proof from one `ProofCheck` into a short **ordered sequence** with
+value capture (capture a field from response N, reuse it in request N+1) and a
+notion of **two identities** (user A's resource, fetched as user B). During recon,
+map which endpoints *emit* identifiers and which *consume* them, so heads propose
+realistic orderings instead of guessing. Upgrade chaining so a chain can be
+**executed and verified as a sequence**, not only narrated — this closes the loop
+between §1's promise and the code. Every hop still goes through the scoped client;
+prefer idempotent/reversible steps and surface what will be sent.
+
+#### Phase 4 — Measure, on something real (G4, G7)
+
+Extend `evals/` to score against a real, authenticated known-holes target (its
+answer key kept **out of this public repo**), reporting found / missed **and
+false-positive count / precision**, plus time and cost — and run it with a strong
+model to set an honest baseline. This is how we'll know Phases 1–3 worked, and it
+keeps the "measured, not vibes" promise. Every new check should also ship with one
+planted example it must find and one clean example it must leave alone.
+
+#### Phase 5 — Breadth of coverage (G5)
+
+With honesty, auth and stateful proofs in place, grow coverage. This is where the
+three reviews' long gap lists live; it is incremental and easy to stop at any
+point. Ordered within the phase by payoff-per-effort:
+
+**5a — Cheap deterministic heads (can start alongside Phase 2; no auth needed).**
+Each is a small lookup, not a model call, in the `security_headers` pattern:
+token weaknesses (`alg:none`, unsigned acceptance, trivially weak signing secrets
+on a token the tool already holds); CORS misconfiguration (reflected origin or
+`*` together with credentials); misconfiguration breadth (directory listing,
+dangerous HTTP methods, verbose stack-trace errors, exposed `/.git`, `/.env`,
+Swagger/metrics/debug endpoints); cookie flags (missing `HttpOnly`/`Secure`/
+`SameSite` on session cookies); header *quality* rather than mere presence (a
+content policy that allows everything, ignored `frame-ancestors`), checked on more
+than the root path.
+
+**5b — The access-control family (needs Phase 2 + Phase 3).** The highest-impact
+coverage, and the classes the real run missed: broken **object-level**
+authorization (two identities + control comparison — the Phase 1 discipline
+applied to access control), broken **function-level** authorization (a low-privilege
+identity reaching an admin-only function), and **mass assignment** (POST an
+unexpected privileged field, then read the object back to confirm it stuck).
+Deeper **authentication-flow** attacks (no-rate-limit login/OTP, predictable
+reset tokens, user enumeration) also live here.
+
+**5c — Injection breadth (needs a richer proof model).** Reflected XSS (the single
+most glaring absence relative to the CWE Top 25 — reflect a marked payload, confirm
+it returns unencoded); blind SQL and command injection by behaviour (boolean- and
+time-based — the near-false-positive-free signal, which fits the "proof must
+reproduce" model well); and one small head each for path traversal, SSTI, XXE,
+open redirect and file upload.
+
+**5d — Beyond the web app.** Breadth outward from the running site, mostly
+rule-based:
+  - *Secrets, everywhere.* One shared, much larger key-pattern list reused across
+    source, web and mobile (the Phase 1 masking fix is the start of it); read whole
+    served JavaScript files and source maps rather than snippets; scan local `.git`
+    history (a deleted key still lives in old commits). Always store a one-way
+    fingerprint, never the value, and **never test whether a key works**.
+  - *Dependencies & supply chain.* Read lockfiles and compare exact versions to a
+    pre-downloaded, offline vulnerability database (npm and Python first); flag
+    known-malicious packages, loose/un-pinned installs, hallucinated/nonexistent
+    package names, and unsafe CI pipelines (unpinned actions, broad permissions,
+    untrusted input in commands). A vulnerable version present is labelled "present",
+    not "exploitable". (Hydra's own CI and `requirements.txt` are a fair first test.)
+  - *Cloud, infra & exposed files.* Public files that should not be (`.git/config`,
+    `.env`, backups, DB dumps, status/debug pages — require content unique to the
+    file type plus a nonexistent-path control to avoid "always-200" sites); risky
+    container/compose setup (root, host access, open DB ports, baked-in secrets);
+    open app databases and public storage buckets (these live on *other hosts* — see
+    the scope note below).
+  - *Mobile (APK).* Read code and resources (androguard already a dependency, no SDK
+    needed): secrets in code/resources/bundled JS, network-security config, broken
+    certificate/hostname checks, unsafe embedded browser, server addresses that
+    reveal undocumented endpoints. A code match proves a risky call *exists*, not
+    that it is *reached* — severity must say so. Do a real compiled-APK smoke test
+    before trusting the behavioural ones.
+  - *Browser side.* The classes that only a real browser can prove — DOM-based XSS,
+    cross-window messaging, tokens in browser storage, insecure WebSockets — plus
+    reusing that browser as the proof channel for reflected/stored XSS from 5c.
+
+**5e — Discovery depth (raises the ceiling for everything above).** Endpoints
+hidden in JavaScript; the site's own maps (`robots.txt` contents, `sitemap.xml`,
+`/.well-known/`); a real, bounded, technology-aware path list with a fake-OK
+control; richer tech fingerprinting; more API descriptions (GraphQL, Postman);
+browser-driven crawl for JS-built pages; combining source + mobile + URL for one
+target so routes found in code are tested live; a bounded local-port scan on
+approved hosts; and a subdomain list from public certificate records (opt-in,
+produces a list only — discovered hosts are never auto-added to scope).
+
+#### Phase 6 — Make heavier runs cheap and reliable (G8, G10)
+
+Per-task model selection (cheap for routing, strong for judgment), a run
+budget/cap, and resilience against messy targets (timeouts, backoff that doesn't
+hammer, partial data).
+
+#### Phase 7 — Presentation polish (G9)
+
+Deliberately last — it makes a good tool look good but does nothing for a tool
+that isn't yet trustworthy. Draw the attack-chain graph in the report (today a
+plain-text `A → B → C`); animate individual head and attack-arrow nodes in the
+live dashboard (today pipeline stages); and record a run's event log for repeatable
+demos and recordings.
+
+### 13.5 Standing rules for every addition
+
+Carried over from all three reviews; these bind every item in Phase 5 onward:
+
+1. **Scope first.** No new traffic path without the gate and a test showing it
+   refuses an unapproved host. Classes that touch *other hosts* (open databases,
+   storage buckets, subdomains, out-of-band SSRF confirmation) are refused unless
+   the owner listed each host — which needs the gate to grow **host + path-prefix**
+   rules, since approving a shared cloud host must not approve everyone's data.
+   Until then those classes report "found, not tested".
+2. **Rules before the model.** Most new checks have one right answer — follow the
+   deterministic-head pattern. Use the model to explain and to link, not to decide
+   a yes/no that a lookup can settle.
+3. **New proof types stay small**, and each gets its own re-check in the verifier.
+4. **Reproduced is not dangerous.** Every finding states which it is: *present*,
+   *reachable*, or *shown to be exploitable*.
+5. **Secrets never travel.** Mask in the report, the event stream and the prompt;
+   never test a found key; report "exposed, not tested".
+6. **Target files are hostile.** Never install, build or run anything from a
+   scanned project; bound the size of unpacked archives and APKs.
+7. **Volumetric tests are bounded and gated.** Rate-limit/resource-abuse checks
+   prove "N requests in a row, no throttle" with a tiny bounded burst — never a
+   flood. "Scope is sacred" (`CLAUDE.md`) covers these explicitly.
+8. **A coverage page in the report.** List every class as checked, not applicable,
+   or not checked — a scanner is trusted by what it admits it didn't look at.
+
+### 13.6 This section supersedes the earlier planning documents
+
+This §13 folds in and replaces four earlier, still-open planning pull requests, so
+the repository ends with **one source of truth**:
+
+- the separate roadmap PR (the honest review this section grew from), and
+- the three parallel coverage reviews — classic web/API classes, advanced
+  multi-step/authenticated attacks, and the areas beyond the web app.
+
+Once this is merged, those four pull requests can be closed in its favour, and no
+separate `docs/coverage-*.md` files are kept. The specific planted-weakness list of
+the local practice target is deliberately **not** reproduced here, because this
+repository is public.
