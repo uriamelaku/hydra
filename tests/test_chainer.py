@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from hydra.chaining import Chainer
 from hydra.chaining.chainer import severity_score
 from hydra.core.events import Event, EventBus
@@ -10,10 +12,20 @@ from hydra.llm.mock_client import MockClient
 
 
 def _finding(
-    finding_id: str, title: str, severity: Severity = Severity.HIGH, evidence: str = ""
+    finding_id: str,
+    title: str,
+    severity: Severity = Severity.HIGH,
+    evidence: str = "",
+    verified: bool = True,
 ) -> Finding:
     return Finding(
-        id=finding_id, title=title, severity=severity, head="h", evidence=evidence, proof=""
+        id=finding_id,
+        title=title,
+        severity=severity,
+        head="h",
+        evidence=evidence,
+        proof="",
+        verified=verified,
     )
 
 
@@ -122,3 +134,46 @@ def test_severity_score_sums_member_ranks() -> None:
         findings=[_finding("c-1", "x", Severity.INFO), _finding("d-1", "y", Severity.INFO)],
     )
     assert severity_score(chain) > severity_score(weaker)
+
+
+class _RecordingClient(MockClient):
+    """A mock model that remembers every prompt it was sent."""
+
+    def __init__(self, scripts: dict[str, dict[str, Any]]) -> None:
+        super().__init__(scripts)
+        self.prompts: list[str] = []
+
+    async def complete(self, *, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        self.prompts.append(user)
+        return await super().complete(system=system, user=user, schema=schema)
+
+
+async def test_unverified_finding_never_reaches_the_model_or_a_chain() -> None:
+    findings = [
+        _finding("a-1", "real one"),
+        _finding("b-1", "real two"),
+        _finding("auth-1", "Missing Authentication", verified=False),
+    ]
+    scripts = {
+        "combine": {
+            "chains": [
+                {"narrative": "uses a false alarm", "finding_ids": ["a-1", "auth-1"]},
+                {"narrative": "real", "finding_ids": ["a-1", "b-1"]},
+            ]
+        }
+    }
+    llm = _RecordingClient(scripts)
+
+    chains = await Chainer(EventBus()).chain(findings, llm)
+
+    assert [chain.narrative for chain in chains] == ["real"]
+    assert len(llm.prompts) == 1
+    assert "Missing Authentication" not in llm.prompts[0]
+
+
+async def test_model_is_not_asked_when_only_one_finding_is_verified() -> None:
+    findings = [_finding("a-1", "real"), _finding("auth-1", "false alarm", verified=False)]
+    llm = _RecordingClient({})
+
+    assert await Chainer(EventBus()).chain(findings, llm) == []
+    assert llm.prompts == []
