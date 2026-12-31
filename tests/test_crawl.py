@@ -62,3 +62,15 @@ async def test_crawl_discovers_form_fields() -> None:
     assert form.method == "POST"
     assert set(form.field_names) == {"username", "password"}
     assert "username" in result.query_params
+
+
+async def test_crawl_ignores_forms_that_submit_off_site() -> None:
+    page = '<form action="http://other.example/collect"><input name="card"></form>'
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, text=page, headers={"content-type": "text/html"})
+    )
+    async with httpx.AsyncClient(transport=transport) as client:
+        result = await crawl(_TARGET, EventBus(), client)
+
+    assert result.forms == []
+    assert result.query_params == []

@@ -140,6 +140,7 @@ hydra/
 │   │   ├── fingerprint.py      # detect tech stack
 │   │   ├── surface.py          # probe a fixed set of common paths
 │   │   ├── crawl.py            # follow links/forms; discover paths, params, forms
+│   │   ├── api_schema.py       # read the target's OpenAPI/Swagger document: endpoints, inputs
 │   │   ├── source.py           # list files to scan, for source-directory targets
 │   │   └── apk.py              # manifest/permission parsing via androguard, for APK targets
 │   │
@@ -192,7 +193,7 @@ hydra/
 Rationale: `core` holds the brain, `attackers` is where Hydra grows (add a file = add a
 head), `llm` isolates the model so it is swappable. In practice, *how to talk to a target*
 turned out to belong in `recon/` (one module per target kind: `fingerprint.py` + `surface.py`
-+ `crawl.py` for web, `source.py` for a source directory, `apk.py` for an APK) rather than a
++ `crawl.py` + `api_schema.py` for web, `source.py` for a source directory, `apk.py` for an APK) rather than a
 separate `targets/` adapter layer — the orchestrator dispatches on `Target.kind` directly to
 the matching recon + head pair, which stayed simpler than an extra abstraction for three
 target kinds.
@@ -327,6 +328,9 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ CI integration: ruff + mypy + pytest + evals on every push.
 - ✅ Real crawling + parameter/form discovery, dedup across heads, bounded concurrency,
   hardened OpenAI and Anthropic clients (shared timeout + retry-on-transient-error).
+- ✅ API schema discovery: recon reads the target's own OpenAPI/Swagger document, so an
+  API-only target (like the demo app, which links to nothing) still gives the heads its
+  routes and inputs. Documented endpoints are recorded, never called, during recon.
 - ✅ Validate the model's structured output against the real schema it was asked to
   follow, self-correcting with retried feedback before only then logging a warning.
 - ✅ A versioned prompt registry, token/cost accounting, and an opt-in response cache —

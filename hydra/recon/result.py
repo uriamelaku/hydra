@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from hydra.recon.api_schema import ApiEndpoint
 from hydra.recon.crawl import FormInfo
 from hydra.recon.fingerprint import Fingerprint
 
@@ -14,9 +15,11 @@ class ReconResult:
 
     Heads read this to decide whether they apply and where to aim. `paths`
     comes from crawling the target's own links, not a fixed guess list.
+    `endpoints` comes from the target's own API description, when it has one.
     """
 
     fingerprint: Fingerprint
     paths: list[str] = field(default_factory=list)
     query_params: list[str] = field(default_factory=list)
     forms: list[FormInfo] = field(default_factory=list)
+    endpoints: list[ApiEndpoint] = field(default_factory=list)

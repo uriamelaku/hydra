@@ -233,7 +233,7 @@ hydra/
 ├── llm/           the model layer — OpenAI + Anthropic clients, shared retry
 │                  decorator, schema validation with self-correction, a versioned
 │                  prompt registry, token/cost tracking, and an opt-in response cache
-├── recon/         fingerprint, surface probing, crawling, source + APK inspection
+├── recon/         fingerprint, surface probing, crawling, API schema reading, source + APK inspection
 ├── attackers/     the heads — one file per attack class, all plug-ins
 │                  (two are deterministic and never call the model: source_secrets, apk_exposure)
 ├── verify/        re-runs proofs (HTTP, file, or APK manifest), drops anything unreproducible
