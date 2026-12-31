@@ -127,6 +127,13 @@ hydra/
 │   ├── llm/                    # the model layer (swappable)
 │   │   ├── client.py           # abstract LLMClient interface
 │   │   ├── openai_client.py    # OpenAI implementation
+│   │   ├── anthropic_client.py # Anthropic implementation (same interface, same tests)
+│   │   ├── retry.py            # the shared retry-on-transient-error decorator
+│   │   ├── schema_validator.py # checks a response against the JSON Schema it was given
+│   │   ├── structured_call.py  # retries a request with validation feedback, then warns
+│   │   ├── prompts.py          # a versioned registry of every head's (system, task)
+│   │   ├── usage.py            # token/cost accounting across either real provider
+│   │   ├── cache.py            # opt-in response cache (never wired in by default)
 │   │   └── mock_client.py      # scripted client for demos & tests (no API cost)
 │   │
 │   ├── recon/                  # discovery
@@ -144,6 +151,7 @@ hydra/
 │   │   ├── data_exposure.py
 │   │   ├── secrets.py
 │   │   ├── csrf.py
+│   │   ├── security_headers.py # deterministic, no LLM: missing hardening headers (CSP, HSTS, ...)
 │   │   ├── source_secrets.py   # deterministic, no LLM: regex secret scan for SOURCE targets
 │   │   └── apk_exposure.py     # deterministic, no LLM: manifest/permission exposure for APK targets
 │   │
@@ -165,17 +173,11 @@ hydra/
 │       └── static/
 │           └── index.html      # single-page dashboard (animation lives here)
 │
-├── targets/                    # target adapters (how to talk to each target type)
-│   ├── base.py                 # Target adapter interface
-│   ├── web.py                  # web / API targets
-│   ├── apk.py                  # mobile APK targets   (later)
-│   └── source.py               # source-directory targets (later)
-│
 ├── demo/
 │   └── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
 │
 ├── evals/
-│   ├── planted.md              # the list of known planted vulns we score against
+│   ├── planted.yaml              # the list of known planted vulns we score against
 │   └── score.py                # compare findings against planted, print metrics
 │
 ├── tests/
@@ -188,8 +190,12 @@ hydra/
 ```
 
 Rationale: `core` holds the brain, `attackers` is where Hydra grows (add a file = add a
-head), `targets` isolates *how to talk to a target* from *what attack to run*, so a new
-target type never touches attack logic. `llm` isolates the model so it is swappable.
+head), `llm` isolates the model so it is swappable. In practice, *how to talk to a target*
+turned out to belong in `recon/` (one module per target kind: `fingerprint.py` + `surface.py`
++ `crawl.py` for web, `source.py` for a source directory, `apk.py` for an APK) rather than a
+separate `targets/` adapter layer — the orchestrator dispatches on `Target.kind` directly to
+the matching recon + head pair, which stayed simpler than an extra abstraction for three
+target kinds.
 
 ---
 
@@ -219,11 +225,36 @@ free text. This is both cleaner and a core AI-engineering skill to show off.
 ## 6. The LLM layer
 
 - `LLMClient` is an abstract interface with one main method, roughly
-  `async complete(system, messages, schema) -> dict`.
-- `OpenAIClient` implements it against the OpenAI API, using the configured model.
+  `async complete(*, system, user, schema) -> dict`.
+- `OpenAIClient` and `AnthropicClient` both implement it, each against its own API and
+  each importing only its own SDK — proving the "swappable" claim with two real
+  providers, not just a hypothetical second implementation.
+- Both providers share one `with_retry` decorator (`llm/retry.py`): retry a transient
+  failure (timeout, rate limit, flaky connection) with backoff; let a permanent one
+  (bad key, bad request) through immediately, since retrying it can't help.
 - `MockClient` returns scripted responses for a known demo target — this lets the whole
   pipeline and both UIs run with **zero API cost**, which is how we develop and test.
-- Swapping the model is a one-line config change. No attack code imports OpenAI directly.
+- Swapping the model is a one-line config change (`HYDRA_LLM=openai` or `anthropic`).
+  No attack code imports either SDK directly.
+- `llm/schema_validator.py` checks a response against the real JSON Schema it was given.
+  `llm/structured_call.py` uses that check to let the model correct itself: on a
+  mismatch it retries with the validation errors appended to the prompt, and only after
+  every attempt still fails does it emit one warning (`head.schema_warning` /
+  `chain.schema_warning` on the bus) — so drift is both self-corrected when possible and
+  always visible when it isn't, instead of being silently coerced away.
+- `llm/prompts.py`'s `PROMPT_REGISTRY` records every head's and the chainer's
+  hand-authored `(system, task)` prompt, versioned, as it is constructed — one place to
+  see every prompt in use, and a place to keep an old wording addressable instead of
+  silently overwriting it when a prompt gets tuned.
+- `llm/usage.py`'s `UsageTracker` records real token usage from either provider, grouped
+  by provider and model; the orchestrator emits one `run.usage` event with the total and
+  an estimated cost if any prices were configured. The mock client never touches it —
+  there is nothing to report on a free run.
+- `llm/cache.py`'s `CachingLLMClient` can wrap either real client to skip re-paying for
+  an identical request. It is never wired in by default — a head is judging a live
+  target, so silently reusing a stale judgment should never be the default — only
+  enabled by setting `HYDRA_CACHE_FILE`, meant for iterating on a prompt without
+  re-paying for the same call.
 
 ---
 
@@ -257,7 +288,7 @@ This is a first-class feature, not an afterthought.
 
 ## 9. Evals & metrics
 
-- We keep a target with a **known** set of planted vulnerabilities (`evals/planted.md`).
+- We keep a target with a **known** set of planted vulnerabilities (`evals/planted.yaml`).
 - After a run, `evals/score.py` compares Hydra's verified findings to the planted list
   and prints: **found / missed / false-positives**, plus run time and estimated cost.
 - The headline we are working toward: *"found 13/15 planted, 0 false positives,
@@ -282,21 +313,75 @@ Demo target: **OWASP Juice Shop** (a deliberately vulnerable web app, Docker, le
 Milestone: one command runs recon → one or two heads → verify → report, visible live.
 
 ### Later
-- More heads (injection, data exposure, secrets, business logic).
-- APK target adapter (ties directly to Appdome's world).
-- Source-directory adapter (static secrets/logic scanning).
-- CI integration: run on every build, fail the build on a new regression.
-- Richer chaining and a public "break-the-clock" leaderboard (optional, fun).
+- ✅ More heads (injection, data exposure, secrets, business logic, csrf — six total).
+- ✅ Security Headers head: a seventh, deterministic (no-LLM) web head that checks the
+  fingerprinted response for standard hardening headers (CSP, HSTS, X-Frame-Options,
+  X-Content-Type-Options, Referrer-Policy, Permissions-Policy) against the OWASP Secure
+  Headers Project baseline — a recognized, well-defined check, so it's a lookup rather
+  than a model call, same reasoning as `source_secrets`/`apk_exposure`.
+- ✅ APK target groundwork (ties directly to Appdome's world) — manifest/permission
+  exposure via androguard, unit-tested against a hand-built manifest tree; not yet
+  smoke-tested against a real compiled `.apk` (needs Android build tooling or network
+  access this sandbox doesn't have).
+- ✅ Source-directory target (deterministic hardcoded-secret scanning, no LLM call).
+- ✅ CI integration: ruff + mypy + pytest + evals on every push.
+- ✅ Real crawling + parameter/form discovery, dedup across heads, bounded concurrency,
+  hardened OpenAI and Anthropic clients (shared timeout + retry-on-transient-error).
+- ✅ Validate the model's structured output against the real schema it was asked to
+  follow, self-correcting with retried feedback before only then logging a warning.
+- ✅ A versioned prompt registry, token/cost accounting, and an opt-in response cache —
+  the production-plumbing layer around the model, not the attack logic itself.
+- ✅ Richer chaining: the model is given each finding's severity and a short evidence
+  snippet (not just its title) to actually reason about how one finding enables another;
+  chains are ranked by combined severity and deduped when the model proposes the same
+  finding set twice. `SEVERITY_ORDER` is now one shared constant (`core/models.py`),
+  not duplicated between the report and the chainer.
+- ✅ Config hardening and demo-mode honesty: `.env` is loaded at startup (shell env
+  still wins), an unknown `HYDRA_LLM` or a real provider missing its key is a hard
+  error instead of a silent fall-back to mock, every report is stamped with its run
+  mode/id/version and a mock run gets a visible "DEMO MODE" banner so a screenshot
+  can't be mistaken for a real finding, and each run writes its own timestamped
+  report instead of overwriting the last one.
+- ✅ Evals score by proof location, not just head name: a finding only counts as
+  matching a planted bug if its reproducible proof also points at that bug's path
+  (or, for `security_headers`, the specific missing header) — crediting any finding
+  from the right head regardless of what it actually found was too generous.
+- ✅ Dashboard hardening: cards only show once a finding is actually verified
+  (`verify.kept`) and disappear on `verify.dropped`, so the live view matches the
+  report; target/model text is rendered via `textContent` (no HTML injection from a
+  target-controlled string); replayed events are skipped after a reconnect.
+- ✅ Windows portability: project-owned HTML (dashboard page, report template, the
+  report itself) is read/written with an explicit `encoding="utf-8"`, since Windows'
+  default text encoding is the locale code page, not UTF-8.
+- Still open:
+  - Confirming a real (non-mock) model run end-to-end (blocked so far only by sandbox
+    network restrictions on api.openai.com — the plumbing is built and unit-tested;
+    in progress locally).
+  - Two "wow"-factor visuals from §7/§9 that were simplified during building and never
+    circled back to: the report's attack-chain section is a plain text arrow-chain
+    (`A → B → C` + narrative), not a drawn graph; the live dashboard animates pipeline
+    *stages* lighting up, not individual agent/attack-chain nodes growing. Functionally
+    nothing is missing (the chain data and every event are there to render either way) —
+    this is presentation polish for a demo, not an engineering gap.
+  - Saved-event-log replay (§7's "replay a saved event log to reproduce a run, useful
+    for demos and recording a video") was never built — today only a live run streams
+    events; there's no record/replay mode.
+  - A real external, authorized target (deliberately not done — no authorization exists
+    yet).
+  - A public "break-the-clock" leaderboard (optional, fun, not required).
 
 ---
 
 ## 11. Tech stack
 
 - **Python 3.12**, `asyncio` throughout.
-- **openai** — the model.
+- **openai** and **anthropic** — the two interchangeable model providers.
+- **jsonschema** — validates a model's structured response against its real schema.
 - **httpx** — async HTTP against web targets.
 - **FastAPI** + **uvicorn** + **websockets** — the dashboard.
-- **pydantic** — settings & structured-output validation.
+- **dataclasses** — settings and all shared models (no pydantic: `jsonschema` already
+  covers the one place runtime validation earns its keep — the model's own output —
+  so a second, heavier validation layer over our own dataclasses wasn't needed).
 - **rich** — the terminal view.
 - **pyyaml** — the scope file.
 - Dev: **pytest**, **ruff** (lint + format), **mypy** (types).

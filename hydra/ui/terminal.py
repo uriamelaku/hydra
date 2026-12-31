@@ -20,6 +20,11 @@ _COLORS = {
     "run": "bold white",
 }
 
+# Specific kinds that must stand out from the rest of their group.
+_KIND_COLORS = {
+    "run.demo": "bold red",
+}
+
 
 class TerminalView:
     """Render events to the terminal as they arrive."""
@@ -30,5 +35,5 @@ class TerminalView:
     def __call__(self, event: Event) -> None:
         """Print one event. Used directly as an event-bus subscriber."""
 
-        color = _COLORS.get(event.kind.split(".", 1)[0], "white")
+        color = _KIND_COLORS.get(event.kind) or _COLORS.get(event.kind.split(".", 1)[0], "white")
         self._console.print(f"[{color}]{event.kind}[/{color}]  {event.message}")

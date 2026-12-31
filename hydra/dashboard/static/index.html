@@ -72,6 +72,11 @@
   .log .lines div { color: var(--muted); }
   .log .lines b { color: var(--text); font-weight: 500; }
   .empty { color: var(--muted); font-size: 13px; }
+  .finding .state { float: right; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .finding.candidate { opacity: 0.6; border-style: dashed; }
+  .demo-banner { display: none; margin: 0 24px 16px; padding: 12px 16px; border: 2px solid var(--crit);
+    border-radius: 10px; color: var(--crit); font-weight: 600; }
+  .demo-banner.shown { display: block; }
 </style>
 </head>
 <body>
@@ -80,6 +85,7 @@
     <div class="target" id="target">connecting…</div>
     <div class="status" id="status">idle</div>
   </header>
+  <div class="demo-banner" id="demo-banner"></div>
 
   <section class="pipeline" id="pipeline">
     <div class="stage" data-stage="scope"><div class="name">Scope</div><div class="detail" id="d-scope"></div></div>
@@ -134,8 +140,11 @@
     if (text) el("d-" + stage).textContent = text;
   }
   function logLine(kind, message) {
+    // Messages carry text from the model and the target: never inject them as HTML.
     const line = document.createElement("div");
-    line.innerHTML = `<b>${kind}</b>  ${message}`;
+    const label = document.createElement("b");
+    label.textContent = kind;
+    line.append(label, "  " + message);
     const box = el("log"); box.appendChild(line); box.scrollTop = box.scrollHeight;
   }
 
@@ -150,13 +159,41 @@
   function headState(name, cls) {
     const chip = el("head-" + name); if (chip) chip.className = "head " + cls;
   }
-  function addFinding(severity, title) {
+  // A head's finding is only a candidate until the verifier reproduces it, so
+  // the dashboard shows exactly the findings that end up in the report.
+  function findingCard(id) {
+    return document.querySelector(`.finding[data-finding-id="${CSS.escape(id || "")}"]`);
+  }
+  function addFinding(id, severity, title) {
     const box = el("findings");
-    if (box.querySelector(".empty")) box.innerHTML = "";
+    if (box.querySelector(".empty")) box.textContent = "";
+    if (id && findingCard(id)) return;
+    const level = severity || "info";
     const card = document.createElement("div");
-    card.className = "finding " + (severity || "info");
-    card.innerHTML = `<div class="sev">${severity || "info"}</div><div class="title">${title}</div>`;
+    card.className = "finding candidate " + level;
+    if (id) card.dataset.findingId = id;
+    const state = document.createElement("div");
+    state.className = "state"; state.textContent = "verifying";
+    const sev = document.createElement("div");
+    sev.className = "sev"; sev.textContent = level;
+    const text = document.createElement("div");
+    text.className = "title"; text.textContent = title;
+    card.append(state, sev, text);
     box.appendChild(card);
+  }
+  function keepFinding(id) {
+    const card = findingCard(id); if (!card) return;
+    card.classList.remove("candidate");
+    card.querySelector(".state").textContent = "verified";
+  }
+  function dropFinding(id) {
+    const card = findingCard(id); if (card) card.remove();
+    const box = el("findings");
+    if (!box.querySelector(".finding")) box.innerHTML = '<span class="empty">none yet</span>';
+  }
+  function showDemoBanner(message) {
+    const banner = el("demo-banner");
+    banner.textContent = message; banner.classList.add("shown");
   }
 
   function render(event) {
@@ -171,7 +208,10 @@
     if (kind === "recon.surface.done") markDone("recon", message);
     if (kind === "run.heads") addHeads(data.heads || []);
     if (kind === "head.started") headState(data.head, "active");
-    if (kind === "head.finding") addFinding(data.severity, message);
+    if (kind === "run.demo") showDemoBanner(message);
+    if (kind === "head.finding") addFinding(data.finding_id, data.severity, message);
+    if (kind === "verify.kept") keepFinding(data.finding_id);
+    if (kind === "verify.dropped") dropFinding(data.finding_id);
     if (kind === "head.done") headState(data.head, "done");
     if (kind === "verify.done") markDone("verify", message);
     if (kind === "chain.done" || kind === "chain.skipped") markDone("chain", message);
@@ -189,9 +229,16 @@
     }
   }
 
+  // The server replays its whole buffer to every new connection, so after a
+  // reconnect skip the events this page has already rendered.
+  let received = 0;
   function connect() {
     const ws = new WebSocket(`ws://${location.host}/ws`);
+    let index = 0;
     ws.onmessage = (msg) => {
+      index += 1;
+      if (index <= received) return;
+      received = index;
       const event = JSON.parse(msg.data);
       if (event.kind === "run.started") {
         const m = event.message.match(/against (.+)$/);

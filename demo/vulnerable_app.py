@@ -15,6 +15,8 @@ from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 app = FastAPI()
+# Deliberately no hardening headers (CSP, HSTS, X-Frame-Options, etc.) are
+# set anywhere in this app — matches the "security_headers" head.
 
 # Pretend user records. A real app would require auth and an ownership check.
 _USERS = {1: "user1@demo", 2: "user2@demo", 3: "user3@demo"}

@@ -17,28 +17,49 @@ import httpx
 from hydra.core.events import EventBus
 from hydra.core.models import Finding, ProofCheck, Severity, Target
 from hydra.llm.client import LLMClient
+from hydra.llm.prompts import PROMPT_REGISTRY, PromptTemplate
+from hydra.llm.structured_call import complete_structured
 from hydra.recon.result import ReconResult
+
+# A real JSON Schema (Draft 2020-12), not just a shape hint: it is both sent
+# to the model as the format to follow and used locally, via `validate`, to
+# check what came back. `to_finding` below still coerces each field
+# defensively — a head's findings should survive one bad item — but schema
+# validation gives us a real signal, emitted on the bus, when the model drifts
+# from the contract instead of silently discarding what it got wrong.
+_CHECK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "method": {"type": "string"},
+        "path": {"type": "string"},
+        "expect_status": {"type": "integer"},
+        "expect_contains": {"type": "string"},
+        "expect_header_missing": {"type": "string"},
+        "headers": {"type": "object"},
+        "json_body": {"type": "object"},
+    },
+    "required": ["method", "path"],
+}
+
+_FINDING_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "severity": {"enum": ["info", "low", "medium", "high", "critical"]},
+        "evidence": {"type": "string"},
+        "proof": {"type": "string"},
+        "recommendation": {"type": "string"},
+        "standard": {"type": "string"},
+        "check": _CHECK_SCHEMA,
+    },
+    "required": ["title", "severity", "evidence", "proof"],
+}
 
 # The JSON shape every head asks the model to return.
 SCHEMA: dict[str, Any] = {
-    "findings": [
-        {
-            "title": "string",
-            "severity": "info|low|medium|high|critical",
-            "evidence": "string",
-            "proof": "string",
-            "recommendation": "string",
-            "standard": "string",
-            "check": {
-                "method": "GET|POST|...",
-                "path": "/path to request",
-                "expect_status": "int, optional",
-                "expect_contains": "string the response body should contain, optional",
-                "headers": "object of header name to value, optional",
-                "json_body": "object to send as the JSON request body, optional",
-            },
-        }
-    ]
+    "type": "object",
+    "properties": {"findings": {"type": "array", "items": _FINDING_SCHEMA}},
+    "required": ["findings"],
 }
 
 
@@ -71,6 +92,15 @@ class LLMAttacker(Attacker):
     system: str = ""
     #: One line telling the model what to look for, appended to the prompt.
     task: str = "Propose issues to test."
+    #: Bump this when `system` or `task` is tuned, to keep the old wording
+    #: addressable in PROMPT_REGISTRY instead of silently overwriting it.
+    prompt_version: str = "v1"
+
+    def __init__(self) -> None:
+        PROMPT_REGISTRY.register(
+            self.name,
+            PromptTemplate(system=self.system, user=self.task, version=self.prompt_version),
+        )
 
     def applies_to(self, recon: ReconResult) -> bool:
         """By default, apply whenever the target was reachable."""
@@ -109,14 +139,19 @@ class LLMAttacker(Attacker):
 
         await bus.emit("head.started", f"[{self.name}] {self.task}", head=self.name)
 
-        response = await llm.complete(
+        response = await complete_structured(
+            llm,
             system=self.system,
             user=self.build_prompt(target, recon),
             schema=SCHEMA,
+            bus=bus,
+            warning_kind="head.schema_warning",
+            head=self.name,
         )
         findings = [
             to_finding(self.name, item, index)
-            for index, item in enumerate(response.get("findings", []), start=1)
+            for index, item in enumerate(_findings_list(response), start=1)
+            if isinstance(item, dict)
         ]
         for finding in findings:
             await bus.emit(
@@ -134,6 +169,20 @@ class LLMAttacker(Attacker):
             count=len(findings),
         )
         return findings
+
+
+def _findings_list(response: dict[str, Any]) -> list[Any]:
+    """Return response["findings"] as a list, tolerating a missing or null key.
+
+    A real model sometimes answers `{"findings": null}` instead of omitting the
+    key or using `[]`. `.get(key, default)` only applies the default when the
+    key is absent, so this guards the case the model returns the key explicitly
+    set to something that isn't a list, failing loudly via an empty result
+    rather than raising inside the orchestrator's gather.
+    """
+
+    value = response.get("findings")
+    return value if isinstance(value, list) else []
 
 
 def to_finding(head: str, item: dict[str, Any], index: int) -> Finding:
@@ -172,6 +221,7 @@ def _parse_check(raw: Any) -> ProofCheck | None:
         path=str(raw["path"]),
         expect_status=_as_int(raw.get("expect_status")),
         expect_contains=_as_str_or_none(raw.get("expect_contains")),
+        expect_header_missing=_as_str_or_none(raw.get("expect_header_missing")),
         headers=_as_str_dict_or_none(raw.get("headers")),
         json_body=raw.get("json_body") if isinstance(raw.get("json_body"), dict) else None,
     )

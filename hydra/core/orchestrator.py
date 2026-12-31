@@ -8,7 +8,6 @@ system only through the event bus and the shared models.
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 import httpx
 
@@ -17,12 +16,13 @@ from hydra.attackers.apk_exposure import scan_apk_exposure
 from hydra.attackers.base import Attacker
 from hydra.attackers.source_secrets import scan_for_secrets
 from hydra.chaining import Chainer
-from hydra.core.config import Settings
+from hydra.core.config import DEMO_MODE_NOTICE, Settings
 from hydra.core.dedup import dedupe_by_check
 from hydra.core.events import EventBus
 from hydra.core.models import Chain, Finding, Target, TargetKind
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
+from hydra.llm.usage import UsageTracker
 from hydra.recon.apk import inspect_apk
 from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
@@ -45,11 +45,13 @@ class Orchestrator:
         bus: EventBus,
         llm: LLMClient,
         allow_list: list[str],
+        usage_tracker: UsageTracker | None = None,
     ) -> None:
         self._settings = settings
         self._bus = bus
         self._llm = llm
         self._allow_list = allow_list
+        self._usage_tracker = usage_tracker
 
     async def run(self, target: Target) -> list[Finding]:
         """Run the full pipeline against one target and return its findings.
@@ -58,7 +60,14 @@ class Orchestrator:
         authorized.
         """
 
-        await self._bus.emit("run.started", f"starting run against {target.location}")
+        await self._bus.emit(
+            "run.started",
+            f"starting run against {target.location}",
+            mode=self._settings.run_mode,
+            demo=self._settings.is_demo,
+        )
+        if self._settings.is_demo:
+            await self._bus.emit("run.demo", DEMO_MODE_NOTICE)
 
         check_target(target, self._allow_list)
         await self._bus.emit("scope.ok", f"target authorized: {target.location}")
@@ -66,6 +75,7 @@ class Orchestrator:
         findings = await self._run_recon_and_attacks(target)
         chains = await Chainer(self._bus).chain(findings, self._llm)
         await self._write_report(target, findings, chains)
+        await self._emit_usage_summary()
 
         await self._bus.emit(
             "run.done",
@@ -73,6 +83,28 @@ class Orchestrator:
             count=len(findings),
         )
         return findings
+
+    async def _emit_usage_summary(self) -> None:
+        """Report real-model token usage and cost, if any calls were tracked.
+
+        The mock client never records anything, so a mock-only run emits
+        nothing here — there is no spend to report.
+        """
+
+        if self._usage_tracker is None:
+            return
+        total = self._usage_tracker.total_tokens()
+        if total == 0:
+            return
+        cost = self._usage_tracker.estimated_cost()
+        cost_text = f"${cost:.4f}" if cost is not None else "unknown (no prices configured)"
+        await self._bus.emit(
+            "run.usage",
+            f"model usage: {total} token(s), estimated cost {cost_text}",
+            summary=self._usage_tracker.summary(),
+            total_tokens=total,
+            estimated_cost=cost,
+        )
 
     async def _run_recon_and_attacks(self, target: Target) -> list[Finding]:
         """Dispatch to the pipeline matching the target's kind."""
@@ -119,12 +151,18 @@ class Orchestrator:
     async def _write_report(
         self, target: Target, findings: list[Finding], chains: list[Chain]
     ) -> None:
-        """Build the HTML report and write it to the configured path."""
+        """Build the HTML report and write it to a fresh path, keeping earlier runs."""
 
-        html = build_report(target, findings, chains)
-        path = Path(self._settings.report_file)
+        html = build_report(
+            target,
+            findings,
+            chains,
+            run_mode=self._settings.run_mode,
+            demo=self._settings.is_demo,
+        )
+        path = self._settings.report_path_for_new_run()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(html)
+        path.write_text(html, encoding="utf-8")
         await self._bus.emit("report.done", f"report written to {path}", path=str(path))
 
     async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:

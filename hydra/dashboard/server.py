@@ -108,7 +108,7 @@ def create_app(target: Target, settings: Settings) -> FastAPI:
         task.cancel()
 
     app = FastAPI(lifespan=lifespan)
-    page = _INDEX.read_text()
+    page = _INDEX.read_text(encoding="utf-8")
 
     @app.get("/")
     async def index() -> HTMLResponse:

@@ -14,7 +14,7 @@ import json
 import sys
 from pathlib import Path
 
-from hydra.core.config import Settings, load_settings
+from hydra.core.config import ConfigError, Settings, load_settings
 from hydra.core.events import EventBus
 from hydra.core.models import Finding, Target, TargetKind
 from hydra.core.run import build_orchestrator
@@ -77,7 +77,10 @@ def main() -> None:
     """Parse arguments and run Hydra, in the terminal or via the dashboard."""
 
     args = _parse_args()
-    settings = load_settings()
+    try:
+        settings = load_settings()
+    except ConfigError as error:
+        sys.exit(f"configuration error: {error}")
     target = Target(kind=TargetKind(args.kind), location=args.target)
 
     if args.dashboard:

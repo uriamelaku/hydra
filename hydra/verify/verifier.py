@@ -88,6 +88,8 @@ def _matches_response(check: ProofCheck, response: httpx.Response) -> bool:
         return False
     if check.expect_contains is not None and check.expect_contains not in response.text:
         return False
+    if check.expect_header_missing is not None and check.expect_header_missing in response.headers:
+        return False
     return True
 
 

@@ -22,6 +22,27 @@ class Severity(StrEnum):
     CRITICAL = "critical"
 
 
+# Severities from most to least serious. A plain StrEnum has no intrinsic
+# order, so anything that needs to rank by severity (the report's summary,
+# the chainer's ranking) shares this one list instead of each defining its own.
+SEVERITY_ORDER: list[Severity] = [
+    Severity.CRITICAL,
+    Severity.HIGH,
+    Severity.MEDIUM,
+    Severity.LOW,
+    Severity.INFO,
+]
+
+
+def severity_rank(severity: Severity) -> int:
+    """Return how serious `severity` is, higher meaning more serious.
+
+    Useful as a sort key (descending) or to add up a chain's severities.
+    """
+
+    return len(SEVERITY_ORDER) - SEVERITY_ORDER.index(severity)
+
+
 class TargetKind(StrEnum):
     """The kind of system under test. Each kind has its own target adapter."""
 
@@ -56,6 +77,9 @@ class ProofCheck:
     path: str
     expect_status: int | None = None
     expect_contains: str | None = None
+    #: A response header name (lowercase) that must still be absent for the
+    #: finding to still hold, e.g. a missing security header.
+    expect_header_missing: str | None = None
     headers: dict[str, str] | None = None
     json_body: dict[str, Any] | None = None
 
