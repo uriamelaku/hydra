@@ -120,6 +120,7 @@ hydra/
 │   ├── core/                   # orchestration & cross-cutting concerns
 │   │   ├── orchestrator.py     # drives recon → heads → chaining → verify → report
 │   │   ├── scope.py            # the scope gate: is this target authorized?
+│   │   ├── http_client.py      # the HTTP client that checks scope on every request
 │   │   ├── events.py           # Event types + an event bus the UI subscribes to
 │   │   ├── config.py           # load settings (model, keys, scope file)
 │   │   └── models.py           # shared dataclasses: Target, Finding, Chain, Severity
@@ -280,6 +281,8 @@ This is a first-class feature, not an afterthought.
 - Hydra reads `targets.yaml`, an explicit allow-list of authorized targets.
 - **Default is local-only**: unless a target is listed and explicitly marked, Hydra only
   acts against localhost / loopback and refuses anything else, loudly, before any attack.
+- **Every request is checked**, including each redirect hop and every model-supplied path,
+  by the one HTTP client the pipeline uses (`core/http_client.py`).
 - Rationale we can state in an interview: *"By design you physically cannot point it at a
   system you don't own."* That line is the difference between a security engineer and
   someone running a script.

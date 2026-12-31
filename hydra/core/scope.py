@@ -4,13 +4,16 @@ No attack may run against a target that this module has not approved. The rule
 is deliberately strict: loopback targets are always allowed (they can only be
 software on your own machine), and any other target must be listed explicitly
 in the scope allow-list. Anything else is refused, loudly, before any attack.
+
+The same rule applies to every single request a run sends, not only to the
+starting address: see `check_url` and `hydra/core/http_client.py`.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlparse
 
+import httpx
 import yaml
 
 from hydra.core.models import Target, TargetKind
@@ -40,9 +43,16 @@ def load_allow_list(scope_file: str) -> list[str]:
 
 
 def _host_of(url: str) -> str:
-    """Return the lowercase hostname of a URL, or '' if it has none."""
+    """Return the lowercase hostname of a URL, or '' if it has none or is invalid.
 
-    return (urlparse(url).hostname or "").lower()
+    Parsed by httpx, the library that sends the requests, so the host we
+    approve is always the host we would connect to.
+    """
+
+    try:
+        return httpx.URL(url).host.lower()
+    except httpx.InvalidURL:
+        return ""
 
 
 def is_loopback(url: str) -> bool:
@@ -60,26 +70,25 @@ def check_target(target: Target, allow_list: list[str]) -> None:
     """
 
     if target.kind is TargetKind.WEB:
-        _check_web_target(target.location, allow_list)
+        check_url(target.location, allow_list)
         return
 
     _check_file_target(target.location)
 
 
-def _check_web_target(location: str, allow_list: list[str]) -> None:
-    """Approve a web target by loopback or allow-list host match."""
+def check_url(url: str, allow_list: list[str]) -> None:
+    """Approve a URL by loopback or allow-list host match, or raise ScopeError."""
 
-    if is_loopback(location):
+    if is_loopback(url):
         return
 
-    host = _host_of(location)
+    host = _host_of(url)
     allowed_hosts = {_host_of(entry) for entry in allow_list}
     if host and host in allowed_hosts:
         return
 
     raise ScopeError(
-        f"target '{location}' is not authorized. "
-        f"Add it to the scope allow-list, or use a loopback target."
+        f"'{url}' is not authorized. Add it to the scope allow-list, or use a loopback target."
     )
 
 
