@@ -32,6 +32,7 @@ _KNOWN_CLASSES: tuple[tuple[str, TargetKind, str], ...] = (
     ("business_logic", TargetKind.WEB, "Business logic"),
     ("csrf", TargetKind.WEB, "Cross-site request forgery (CSRF)"),
     ("security_headers", TargetKind.WEB, "Security headers"),
+    ("misconfig", TargetKind.WEB, "Security misconfiguration"),
     ("source_secrets", TargetKind.SOURCE, "Secrets in source code"),
     ("apk_exposure", TargetKind.APK, "Android app exposure"),
 )

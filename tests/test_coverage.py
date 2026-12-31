@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from hydra.attackers import default_heads
 from hydra.core.events import Event
 from hydra.report.coverage import Coverage, CoverageStatus, CoverageTracker
 
@@ -39,6 +40,15 @@ def test_finished_head_is_checked_and_other_target_kinds_do_not_apply() -> None:
     assert _status(coverage, _INJECTION) is CoverageStatus.CHECKED
     assert _status(coverage, "Security headers") is CoverageStatus.NOT_APPLICABLE
     assert _status(coverage, _SOURCE_SECRETS) is CoverageStatus.NOT_APPLICABLE
+
+
+def test_every_default_head_is_listed_even_when_the_run_never_reached_it() -> None:
+    not_run = _coverage_after(("scope.refused", {}))
+    all_run = _coverage_after(
+        *(("head.done", {"head": head.name, "count": 0}) for head in default_heads())
+    )
+    assert [item.label for item in all_run.classes] == [item.label for item in not_run.classes]
+    assert _status(not_run, "Security misconfiguration") is CoverageStatus.NOT_CHECKED
 
 
 def test_unfinished_head_is_not_checked() -> None:
