@@ -133,6 +133,8 @@ async def crawl(target: Target, bus: EventBus, client: httpx.AsyncClient) -> Cra
                     next_frontier.append(clean)
 
             for form in links.forms:
+                if _origin_of(urljoin(url, form.action)) != origin:
+                    continue
                 result.forms.append(form)
                 query_params.update(form.field_names)
 

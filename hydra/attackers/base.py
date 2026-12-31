@@ -19,6 +19,7 @@ from hydra.core.models import Finding, ProofCheck, Severity, Target
 from hydra.llm.client import LLMClient
 from hydra.llm.prompts import PROMPT_REGISTRY, PromptTemplate
 from hydra.llm.structured_call import complete_structured
+from hydra.recon.api_schema import ApiEndpoint
 from hydra.recon.result import ReconResult
 
 # A real JSON Schema (Draft 2020-12), not just a shape hint: it is both sent
@@ -119,11 +120,13 @@ class LLMAttacker(Attacker):
             )
             or "none discovered"
         )
+        endpoints = "; ".join(map(_describe_endpoint, recon.endpoints)) or "none discovered"
         return (
             f"Target: {target.location}\n"
             f"Discovered paths: {paths}\n"
             f"Discovered query parameters: {params}\n"
             f"Discovered forms: {forms}\n"
+            f"Documented API endpoints: {endpoints}\n"
             f"{self.task}"
         )
 
@@ -169,6 +172,13 @@ class LLMAttacker(Attacker):
             count=len(findings),
         )
         return findings
+
+
+def _describe_endpoint(endpoint: ApiEndpoint) -> str:
+    """Render one endpoint for the prompt, e.g. `GET /items/{id} [id in path]`."""
+
+    inputs = ", ".join(f"{item.name} in {item.location}" for item in endpoint.inputs)
+    return f"{endpoint.method} {endpoint.path} [{inputs}]"
 
 
 def _findings_list(response: dict[str, Any]) -> list[Any]:
