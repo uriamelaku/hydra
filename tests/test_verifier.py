@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from hydra.core.events import EventBus
 from hydra.core.models import FileCheck, Finding, ProofCheck, Severity, Target, TargetKind
@@ -84,6 +85,39 @@ async def test_finding_without_check_is_dropped() -> None:
         kept = await Verifier(EventBus()).verify(_TARGET, [_finding(None)], client)
 
     assert kept == []
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        ProofCheck(method="GET", path="/"),
+        ProofCheck(method="GET", path="/", expect_contains=""),
+        ProofCheck(method="GET", path="/", expect_contains="  \n"),
+        ProofCheck(method="GET", path="/", expect_header_missing=""),
+    ],
+    ids=["no-expectation", "empty-text", "blank-text", "empty-header"],
+)
+async def test_check_without_expected_result_is_dropped(check: ProofCheck) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="any page  \n")
+
+    finding = _finding(check)
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [finding], client)
+
+    assert kept == []
+    assert finding.verified is False
+
+
+async def test_check_with_only_expected_text_is_kept() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="SECRET_KEY=abc")
+
+    check = ProofCheck(method="GET", path="/config.json", expect_contains="SECRET_KEY")
+    async with _client(handler) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+    assert len(kept) == 1
 
 
 async def test_file_check_is_kept_when_pattern_still_present(tmp_path) -> None:
