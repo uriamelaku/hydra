@@ -10,6 +10,7 @@ from hydra.attackers.business_logic import BusinessLogicAttacker
 from hydra.attackers.csrf import CSRFAttacker
 from hydra.attackers.data_exposure import DataExposureAttacker
 from hydra.attackers.injection import InjectionAttacker
+from hydra.attackers.misconfig import MisconfigAttacker
 from hydra.attackers.secrets import SecretsAttacker
 from hydra.attackers.security_headers import SecurityHeadersAttacker
 
@@ -23,6 +24,7 @@ __all__ = [
     "BusinessLogicAttacker",
     "CSRFAttacker",
     "SecurityHeadersAttacker",
+    "MisconfigAttacker",
     "default_heads",
 ]
 
@@ -38,4 +40,5 @@ def default_heads() -> list[Attacker]:
         BusinessLogicAttacker(),
         CSRFAttacker(),
         SecurityHeadersAttacker(),
+        MisconfigAttacker(),
     ]
