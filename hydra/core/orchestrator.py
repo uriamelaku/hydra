@@ -36,6 +36,7 @@ from hydra.recon.sample import sample_responses
 from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
 from hydra.report import build_report, build_sarif
+from hydra.report.coverage import CoverageTracker
 from hydra.verify import Verifier
 
 
@@ -55,6 +56,8 @@ class Orchestrator:
         self._llm = llm
         self._allow_list = allow_list
         self._usage_tracker = usage_tracker
+        self._coverage_tracker = CoverageTracker()
+        bus.subscribe(self._coverage_tracker)
 
     async def run(self, target: Target) -> list[Finding]:
         """Run the full pipeline against one target and return its findings.
@@ -160,7 +163,10 @@ class Orchestrator:
         run_mode = self._settings.run_mode
         demo = self._settings.is_demo
         if self._settings.writes_html:
-            html = build_report(target, findings, chains, run_mode=run_mode, demo=demo)
+            coverage = self._coverage_tracker.coverage()
+            html = build_report(
+                target, findings, chains, run_mode=run_mode, demo=demo, coverage=coverage
+            )
             await self._save_report(self._settings.report_path_for_new_run(now), html)
         if self._settings.writes_sarif:
             sarif = build_sarif(target, findings, run_mode=run_mode, demo=demo)
