@@ -683,3 +683,56 @@ Once this is merged, those four pull requests can be closed in its favour, and n
 separate `docs/coverage-*.md` files are kept. The specific planted-weakness list of
 the local practice target is deliberately **not** reproduced here, because this
 repository is public.
+
+### 13.7 Smaller items carried over from the superseded documents
+
+§13.4 keeps the main lines of the earlier documents. These smaller items appeared
+only in them, and are kept here so closing those pull requests loses nothing. None
+is started, and all follow the rules in §13.5.
+
+**Measurement (Phase 4), from the acceleration plan:**
+
+- The real-model run is done by the owner, locally and with the owner's own API key
+  (a few dollars), not from CI or a sandbox. The demo app stays the fast, offline
+  smoke test.
+- Done when a real-model run has produced a saved report and a score: found, missed,
+  false positives, run time and estimated cost.
+
+**More checks (Phase 5):**
+
+- *Web and API:* SSRF; NoSQL injection; prompt injection against a target's own LLM
+  features; default credentials; undocumented or deprecated API versions reported as a
+  finding. Unsafe use of upstream APIs stays out of scope: it is barely testable from
+  outside.
+- *Secrets:* unnamed secrets (`password = "..."`, random-looking strings) with filters
+  for placeholders; published keys whose power later grew, reported as "check
+  restrictions".
+- *Supply chain:* booby-trapped assistant and editor settings in a repository; old
+  libraries served to the browser; libraries inside an APK.
+- *Cloud and infrastructure:* Terraform and Kubernetes templates; weak TLS setup;
+  subdomains pointing at deleted resources (never claimed by Hydra).
+- *Android:* unverified app links and broad file sharing; weak cryptography; unsafe
+  storage and logs; debug signing and very old supported versions; running the app on an
+  emulator.
+- *Browser:* outside scripts without an integrity check and mixed content; client-side
+  redirects, template injection, prototype pollution and DOM clobbering; rare classes
+  such as cross-site leaks and DNS rebinding.
+
+**Safety condition for any browser-based check:** a browser does not pass through
+`core/http_client.py`. All of its traffic must go through a local proxy that applies the
+scope gate, and tests must show that redirects, WebSockets, workers and pop-ups to an
+unapproved host are blocked, before such a check ships.
+
+**Deliberately not planned:** trying found keys, claiming abandoned addresses, guessing
+passwords at scale, load attacks, internet-wide search, or scanning cloud accounts with
+the owner's credentials.
+
+**Later, not scheduled:** one real external target, only with explicit authorization
+(without it the scope gate refuses by design), and an optional public
+"break-the-clock" leaderboard.
+
+**Full research, with sources and sizing:** the reviews of
+[classic web and API classes](https://github.com/uriamelaku/hydra/blob/358f6dbcbf11876d65f95698f65ba705ac625801/docs/coverage-classic-web.md),
+[advanced multi-step attacks](https://github.com/uriamelaku/hydra/blob/b6617a7a64edc54b84720b9ced1671ff9321610d/docs/coverage-advanced-attacks.md) and
+[areas beyond the web app](https://github.com/uriamelaku/hydra/blob/c99cb60f55ea7e84175b4da8f7c3b9f0906766d2/docs/coverage-beyond-web.md)
+remain readable in the repository's history.
