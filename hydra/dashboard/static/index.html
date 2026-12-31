@@ -45,13 +45,40 @@
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-weight: 500; }
 
-  .heads { display: flex; flex-wrap: wrap; gap: 10px; min-height: 40px; }
-  .head {
-    padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line);
-    font-size: 14px; color: var(--muted); transition: all .35s;
+  .map { grid-column: 1 / -1; }
+  .map svg { display: block; width: 100%; height: auto; }
+  .map .node rect { fill: var(--panel-2); stroke: var(--line); stroke-width: 1.5; transition: stroke .35s, fill .35s; }
+  .map .node text { fill: var(--muted); font-size: 14px; transition: fill .35s; }
+  .map .node .note { font-size: 12px; fill: var(--muted); }
+  .map .node.active rect { stroke: var(--accent); fill: #10302a; animation: glow 1.2s ease-in-out infinite; }
+  .map .node.active text { fill: var(--text); }
+  .map .node.done rect { stroke: var(--info); }
+  .map .node.done text { fill: var(--text); }
+  .map .node.hit text { fill: var(--text); }
+  .map .node.hit rect { stroke: var(--high); }
+  .map .arrow { fill: none; stroke: var(--line); stroke-width: 2; transition: stroke .35s; }
+  .map .arrow.active { stroke: var(--accent); stroke-dasharray: 7 7; animation: flow .7s linear infinite; }
+  .map .arrow.done { stroke: var(--info); }
+  .map .arrow.hit { stroke: var(--high); stroke-width: 3; }
+  @keyframes flow { to { stroke-dashoffset: -14; } }
+  @keyframes glow { 50% { stroke-width: 3.5; } }
+
+  .coverage-card { display: none; grid-column: 1 / -1; }
+  .coverage-card.shown { display: block; }
+  .coverage-card .headline { margin-bottom: 10px; }
+  .coverage-card .row { display: grid; grid-template-columns: 130px 280px 1fr; gap: 12px; padding: 5px 0;
+    border-top: 1px solid var(--line); font-size: 14px; }
+  .coverage-card .row span:last-child { color: var(--muted); overflow-wrap: anywhere; }
+  .coverage-card .row.checked span:first-child { color: var(--accent); }
+  .coverage-card .row.not-checked span:first-child { color: var(--med); }
+  .coverage-card .row.not-applicable span:first-child { color: var(--muted); }
+
+  .replay-banner { display: none; margin: 16px 24px 0; padding: 10px 16px; border: 1px solid var(--info);
+    border-radius: 10px; color: var(--info); font-weight: 600; }
+  .replay-banner.shown { display: block; }
+  @media (prefers-reduced-motion: reduce) {
+    .map .node.active rect, .map .arrow.active, .finding { animation: none; }
   }
-  .head.active { color: var(--bg); background: var(--accent); border-color: var(--accent); }
-  .head.done { color: var(--accent); border-color: var(--accent); background: transparent; }
 
   .findings { display: flex; flex-direction: column; gap: 10px; min-height: 40px; }
   .finding {
@@ -85,6 +112,7 @@
     <div class="target" id="target">connecting…</div>
     <div class="status" id="status">idle</div>
   </header>
+  <div class="replay-banner" id="replay-banner"></div>
   <div class="demo-banner" id="demo-banner"></div>
 
   <section class="pipeline" id="pipeline">
@@ -97,13 +125,18 @@
   </section>
 
   <section class="grid">
-    <div class="card">
-      <h2>Heads</h2>
-      <div class="heads" id="heads"><span class="empty">waiting for recon…</span></div>
+    <div class="card map">
+      <h2>Attack map</h2>
+      <div id="map"><span class="empty">waiting for recon…</span></div>
     </div>
-    <div class="card">
+    <div class="card map">
       <h2>Findings</h2>
       <div class="findings" id="findings"><span class="empty">none yet</span></div>
+    </div>
+    <div class="card coverage-card" id="coverage">
+      <h2>Coverage</h2>
+      <div class="headline" id="coverage-headline"></div>
+      <div id="coverage-rows"></div>
     </div>
     <div class="card log">
       <h2>Event log</h2>
@@ -114,6 +147,7 @@
 <script>
   const PACE_MS = 650;               // time between rendered events, for a smooth feel
   const queue = [];
+  let replaying = false;
   const el = (id) => document.getElementById(id);
   const stageOf = (kind) => {
     const head = kind.split(".")[0];
@@ -148,16 +182,123 @@
     const box = el("log"); box.appendChild(line); box.scrollTop = box.scrollHeight;
   }
 
-  function addHeads(names) {
-    const box = el("heads"); box.innerHTML = "";
-    names.forEach((name) => {
-      const chip = document.createElement("div");
-      chip.className = "head"; chip.id = "head-" + name; chip.textContent = name;
-      box.appendChild(chip);
-    });
+  // The attack map: target -> one node per head -> verify -> chains. Every node
+  // and arrow has its own state, driven only by the events of that head.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ROW = 52, NODE_H = 38;
+  const COLUMNS = {
+    target: { x: 10, w: 120 }, head: { x: 260, w: 210 },
+    verify: { x: 620, w: 150 }, chain: { x: 880, w: 110 },
+  };
+  const nodes = new Map(), arrows = new Map();
+  const headOfFinding = new Map(), headStats = new Map();
+  let verified = 0, chains = 0;
+
+  function svg(tag, attributes, parent) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+    if (parent) parent.appendChild(node);
+    return node;
   }
-  function headState(name, cls) {
-    const chip = el("head-" + name); if (chip) chip.className = "head " + cls;
+  function addNode(root, id, column, y, label) {
+    const { x, w } = COLUMNS[column];
+    const group = svg("g", { class: "node" }, root);
+    svg("rect", { x, y: y - NODE_H / 2, width: w, height: NODE_H, rx: 10 }, group);
+    svg("text", { x: x + 12, y: y + 5 }, group).textContent = label;
+    svg("text", { x: x + w - 12, y: y + 5, "text-anchor": "end", class: "note" }, group);
+    nodes.set(id, group);
+  }
+  function addArrow(root, id, from, fromY, to, toY) {
+    const x1 = COLUMNS[from].x + COLUMNS[from].w, x2 = COLUMNS[to].x - 3, bend = (x1 + x2) / 2;
+    const d = `M${x1} ${fromY} C${bend} ${fromY} ${bend} ${toY} ${x2} ${toY}`;
+    arrows.set(id, svg("path", { class: "arrow", d }, root));
+  }
+  function drawMap(names) {
+    nodes.clear(); arrows.clear(); headStats.clear();
+    const height = Math.max(names.length, 1) * ROW + 8, middle = height / 2;
+    const root = svg("svg", { viewBox: `0 0 1000 ${height}`, role: "img", "aria-label": "Attack map" });
+    names.forEach((name, index) => {
+      const y = 4 + ROW * (index + 0.5);
+      addArrow(root, "to:" + name, "target", middle, "head", y);
+      addArrow(root, "from:" + name, "head", y, "verify", middle);
+      addNode(root, "head:" + name, "head", y, name);
+      headStats.set(name, { waiting: 0, kept: 0 });
+    });
+    addArrow(root, "to:chain", "verify", middle, "chain", middle);
+    addNode(root, "target", "target", middle, "target");
+    addNode(root, "verify", "verify", middle, "verified");
+    addNode(root, "chain", "chain", middle, "chains");
+    el("map").replaceChildren(root);
+    setNode("target", "done");
+  }
+  // Source and APK runs announce no head list, so their one head draws the map.
+  function ensureHead(name) {
+    if (name && !nodes.has("head:" + name)) drawMap([...headStats.keys(), name]);
+  }
+  function setNode(id, state, note) {
+    const node = nodes.get(id); if (!node) return;
+    node.setAttribute("class", "node " + state);
+    if (note !== undefined) node.querySelector(".note").textContent = note;
+  }
+  function setArrow(id, state) {
+    const arrow = arrows.get(id); if (arrow) arrow.setAttribute("class", "arrow " + state);
+  }
+  function headStarted(name) {
+    ensureHead(name);
+    setNode("head:" + name, "active"); setArrow("to:" + name, "active");
+  }
+  function headFound(name, id) {
+    const stats = headStats.get(name); if (!stats) return;
+    if (id) headOfFinding.set(id, name);
+    stats.waiting += 1;
+    setNode("head:" + name, "active", stats.waiting + " to verify"); setArrow("from:" + name, "active");
+  }
+  function headDone(name, count) {
+    setNode("head:" + name, "done", count ? count + " to verify" : "0 found"); setArrow("to:" + name, "done");
+  }
+  function headVerdict(id, kept) {
+    const name = headOfFinding.get(id), stats = headStats.get(name);
+    if (!stats) return;
+    headOfFinding.delete(id);
+    stats.waiting -= 1;
+    if (kept) { stats.kept += 1; verified += 1; setNode("verify", "active", String(verified)); }
+    if (stats.kept) setNode("head:" + name, "hit", stats.kept + " verified");
+    else if (!stats.waiting) setNode("head:" + name, "done", "none held");
+    if (!stats.waiting) setArrow("from:" + name, stats.kept ? "hit" : "");
+  }
+  // Findings the run never verified (merged duplicates) must not keep an arrow moving.
+  function settleHeads() {
+    headStats.forEach((stats, name) => {
+      if (stats.waiting) setArrow("from:" + name, stats.kept ? "hit" : "");
+    });
+    setNode("verify", verified ? "hit" : "done", String(verified));
+  }
+  function chainFound() {
+    chains += 1;
+    setNode("chain", "hit", String(chains)); setArrow("to:chain", "hit");
+  }
+  function chainsDone() {
+    if (chains) return;
+    setNode("chain", "done", "0"); setArrow("to:chain", "");
+  }
+  function stopMotion() {
+    document.querySelectorAll(".map .active, .stage.active").forEach((n) => n.classList.remove("active"));
+  }
+  function showCoverage(headline, data) {
+    el("coverage-headline").textContent = headline;
+    const row = (style, texts) => {
+      const line = document.createElement("div");
+      line.className = "row " + style;
+      texts.forEach((text) => {
+        const cell = document.createElement("span"); cell.textContent = text; line.appendChild(cell);
+      });
+      return line;
+    };
+    el("coverage-rows").replaceChildren(
+      ...(data.classes || []).map((c) => row(c.status.replace(" ", "-"), [c.status, c.label, c.reason])),
+      ...(data.facts || []).map((f) => row("fact", ["", f.name, f.value])),
+    );
+    el("coverage").classList.add("shown");
   }
   // A head's finding is only a candidate until the verifier reproduces it, so
   // the dashboard shows exactly the findings that end up in the report.
@@ -191,8 +332,8 @@
     const box = el("findings");
     if (!box.querySelector(".finding")) box.innerHTML = '<span class="empty">none yet</span>';
   }
-  function showDemoBanner(message) {
-    const banner = el("demo-banner");
+  function showBanner(id, message) {
+    const banner = el(id);
     banner.textContent = message; banner.classList.add("shown");
   }
 
@@ -202,20 +343,29 @@
     const stage = stageOf(kind);
     if (stage) { activate(stage); el("d-" + stage).textContent = message; }
 
-    if (kind === "run.started") setStatus("live", "live");
+    if (kind === "run.started") setStatus(replaying ? "replay" : "live", "live");
+    if (kind === "run.replay") { replaying = true; showBanner("replay-banner", message); }
     if (kind === "scope.ok") markDone("scope", "authorized");
     if (kind === "scope.refused") { setStatus("refused", "refused"); el("d-scope").textContent = message; }
     if (kind === "recon.surface.done") markDone("recon", message);
-    if (kind === "run.heads") addHeads(data.heads || []);
-    if (kind === "head.started") headState(data.head, "active");
-    if (kind === "run.demo") showDemoBanner(message);
-    if (kind === "head.finding") addFinding(data.finding_id, data.severity, message);
-    if (kind === "verify.kept") keepFinding(data.finding_id);
-    if (kind === "verify.dropped") dropFinding(data.finding_id);
-    if (kind === "head.done") headState(data.head, "done");
-    if (kind === "verify.done") markDone("verify", message);
-    if (kind === "chain.done" || kind === "chain.skipped") markDone("chain", message);
+    if (kind === "run.heads") drawMap(data.heads || []);
+    if (kind === "head.started") markDone("recon");
+    if (kind === "head.started") headStarted(data.head);
+    if (kind === "run.demo") showBanner("demo-banner", message);
+    if (kind === "head.finding") {
+      addFinding(data.finding_id, data.severity, message);
+      headFound(data.head, data.finding_id);
+    }
+    if (kind === "verify.kept") { keepFinding(data.finding_id); headVerdict(data.finding_id, true); }
+    if (kind === "verify.dropped") { dropFinding(data.finding_id); headVerdict(data.finding_id, false); }
+    if (kind === "head.done") headDone(data.head, data.count);
+    if (kind === "verify.done") { markDone("verify", message); settleHeads(); }
+    if (kind === "chain.started") setArrow("to:chain", "active");
+    if (kind === "chain.found") chainFound();
+    if (kind === "chain.done" || kind === "chain.skipped") { markDone("chain", message); chainsDone(); }
     if (kind === "report.done") markDone("report", "written");
+    if (kind === "run.failed") { setStatus("stopped early", "refused"); stopMotion(); }
+    if (kind === "run.coverage") showCoverage(message, data);
     if (kind === "run.done") {
       markDone("heads", "complete");
       setStatus("done · " + (data.count || 0) + " finding(s)", "done");
