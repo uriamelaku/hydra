@@ -3,7 +3,8 @@
 Each finding carries a machine-checkable proof (a Check: either a ProofCheck
 for HTTP targets or a FileCheck for source-directory targets). The verifier
 re-runs that check and keeps the finding only if it reproduces. A finding
-without a check, or whose check fails, is dropped.
+without a check, whose check states no expected result, or whose check fails,
+is dropped.
 """
 
 from __future__ import annotations
@@ -74,6 +75,8 @@ class Verifier:
         points at another host. Neither is a proof, so the finding is dropped.
         """
 
+        if not _states_expected_result(check):
+            return False
         try:
             response = await client.request(
                 check.method,
@@ -84,6 +87,13 @@ class Verifier:
         except (httpx.HTTPError, httpx.InvalidURL, ScopeError):
             return False
         return _matches_response(check, response)
+
+
+def _states_expected_result(check: ProofCheck) -> bool:
+    """True if the check expects something concrete, so any response can't satisfy it."""
+
+    expected_texts = (check.expect_contains, check.expect_header_missing)
+    return check.expect_status is not None or any(text and text.strip() for text in expected_texts)
 
 
 def _matches_response(check: ProofCheck, response: httpx.Response) -> bool:
