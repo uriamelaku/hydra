@@ -94,6 +94,10 @@ python -m hydra.main --target http://localhost:3000 --dashboard
 # then open http://localhost:8000
 ```
 
+Each run writes a new timestamped file under `reports/`. Add `--format sarif` to
+write a SARIF 2.1.0 log for CI tools instead of HTML, or `--format both` for the two
+side by side under the same name.
+
 ### Running against a real target: OWASP Juice Shop
 
 The bundled `demo/vulnerable_app.py` is a lightweight stand-in. To see Hydra
@@ -223,7 +227,7 @@ the model's answers are scripted for this exact demo app, so 7/7 only proves the
 pipeline is wired end to end — the script prints a note saying so. Detection
 quality is the score with a real provider (`HYDRA_LLM=openai` or `anthropic`).
 Every report also states which mode produced it, and mock-mode reports carry a
-red "DEMO MODE" banner.
+red "DEMO MODE" banner (SARIF logs carry the same notice in the run's properties).
 
 ## Project layout
 
@@ -238,7 +242,7 @@ hydra/
 │                  (two are deterministic and never call the model: source_secrets, apk_exposure)
 ├── verify/        re-runs proofs (HTTP, file, or APK manifest), drops anything unreproducible
 ├── chaining/      links verified findings into attack chains
-├── report/        HTML report builder
+├── report/        HTML report and SARIF log builders
 ├── ui/            terminal event subscriber
 └── dashboard/     FastAPI + WebSocket live dashboard
 demo/              local, intentionally vulnerable targets (web app + generated source dir)

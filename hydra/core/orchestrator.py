@@ -8,6 +8,9 @@ system only through the event bus and the shared models.
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
 
 import httpx
 
@@ -29,7 +32,7 @@ from hydra.recon.fingerprint import fingerprint
 from hydra.recon.result import ReconResult
 from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
-from hydra.report import build_report
+from hydra.report import build_report, build_sarif
 from hydra.verify import Verifier
 
 # How long any single HTTP request may take, in seconds.
@@ -74,7 +77,7 @@ class Orchestrator:
 
         findings = await self._run_recon_and_attacks(target)
         chains = await Chainer(self._bus).chain(findings, self._llm)
-        await self._write_report(target, findings, chains)
+        await self._write_reports(target, findings, chains)
         await self._emit_usage_summary()
 
         await self._bus.emit(
@@ -148,21 +151,27 @@ class Orchestrator:
         async with httpx.AsyncClient() as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
-    async def _write_report(
+    async def _write_reports(
         self, target: Target, findings: list[Finding], chains: list[Chain]
     ) -> None:
-        """Build the HTML report and write it to a fresh path, keeping earlier runs."""
+        """Write the requested report formats to fresh paths, keeping earlier runs."""
 
-        html = build_report(
-            target,
-            findings,
-            chains,
-            run_mode=self._settings.run_mode,
-            demo=self._settings.is_demo,
-        )
-        path = self._settings.report_path_for_new_run()
+        now = datetime.now()
+        run_mode = self._settings.run_mode
+        demo = self._settings.is_demo
+        if self._settings.writes_html:
+            html = build_report(target, findings, chains, run_mode=run_mode, demo=demo)
+            await self._save_report(self._settings.report_path_for_new_run(now), html)
+        if self._settings.writes_sarif:
+            sarif = build_sarif(target, findings, run_mode=run_mode, demo=demo)
+            path = self._settings.sarif_path_for_new_run(now)
+            await self._save_report(path, json.dumps(sarif, indent=2))
+
+    async def _save_report(self, path: Path, content: str) -> None:
+        """Write one report file and announce where it went."""
+
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(html, encoding="utf-8")
+        path.write_text(content, encoding="utf-8")
         await self._bus.emit("report.done", f"report written to {path}", path=str(path))
 
     async def _run_recon(self, target: Target, client: httpx.AsyncClient) -> ReconResult:

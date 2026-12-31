@@ -74,11 +74,28 @@ def test_each_run_gets_its_own_report_file(clean_env: Path) -> None:
     assert first.parent == Path("reports")
 
 
+def test_runs_in_the_same_second_get_separate_files(clean_env: Path) -> None:
+    settings = load_settings()
+    first = settings.sarif_path_for_new_run(datetime(2026, 1, 1, 9, 0, 0, 1))
+    second = settings.sarif_path_for_new_run(datetime(2026, 1, 1, 9, 0, 0, 2))
+    assert first != second
+
+
 def test_explicit_report_file_is_respected(
     clean_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HYDRA_REPORT_FILE", "out/fixed.html")
     assert load_settings().report_path_for_new_run() == Path("out/fixed.html")
+    assert load_settings().sarif_path_for_new_run() == Path("out/fixed.sarif")
+
+
+def test_html_report_cannot_take_a_sarif_file_name(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HYDRA_REPORT_FILE", "out/fixed.sarif")
+    assert load_settings("sarif").sarif_path_for_new_run() == Path("out/fixed.sarif")
+    with pytest.raises(ConfigError, match="HYDRA_REPORT_FILE"):
+        load_settings("both")
 
 
 def test_prices_are_parsed(clean_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:

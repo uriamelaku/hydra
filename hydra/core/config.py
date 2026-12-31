@@ -22,6 +22,14 @@ KNOWN_LLMS = (LLM_MOCK, LLM_OPENAI, LLM_ANTHROPIC)
 # Which environment variable holds the key for each real provider.
 _API_KEY_ENV_VAR = {LLM_OPENAI: "OPENAI_API_KEY", LLM_ANTHROPIC: "ANTHROPIC_API_KEY"}
 
+# The report formats a run can write. "both" writes HTML and SARIF side by side.
+FORMAT_HTML = "html"
+FORMAT_SARIF = "sarif"
+FORMAT_BOTH = "both"
+KNOWN_REPORT_FORMATS = (FORMAT_HTML, FORMAT_SARIF, FORMAT_BOTH)
+
+_SARIF_SUFFIX = ".sarif"
+
 _DEFAULT_MODEL = "gpt-4o"
 _DEFAULT_SCOPE_FILE = "targets.yaml"
 _DEFAULT_REPORT_DIR = "reports"
@@ -58,6 +66,7 @@ class Settings:
     #: USD per 1,000 tokens, used for cost estimates. None if not configured.
     price_input_per_1k: float | None = None
     price_output_per_1k: float | None = None
+    report_format: str = FORMAT_HTML
 
     @property
     def is_demo(self) -> bool:
@@ -71,13 +80,34 @@ class Settings:
 
         return "demo (mock model)" if self.is_demo else f"{self.llm} / {self.model}"
 
+    @property
+    def writes_html(self) -> bool:
+        """True when this run should save an HTML report."""
+
+        return self.report_format in (FORMAT_HTML, FORMAT_BOTH)
+
+    @property
+    def writes_sarif(self) -> bool:
+        """True when this run should save a SARIF log."""
+
+        return self.report_format in (FORMAT_SARIF, FORMAT_BOTH)
+
     def report_path_for_new_run(self, now: datetime | None = None) -> Path:
-        """Return where this run's report goes, never overwriting an earlier run."""
+        """Return where this run's HTML report goes, never overwriting an earlier run.
+
+        The timestamp includes microseconds so that runs started within the
+        same second (parallel CI jobs, for example) still get separate files.
+        """
 
         if self.report_file:
             return Path(self.report_file)
-        stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+        stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S-%f")
         return Path(self.report_dir) / f"report-{stamp}.html"
+
+    def sarif_path_for_new_run(self, now: datetime | None = None) -> Path:
+        """Return where this run's SARIF log goes: beside the HTML report, same name."""
+
+        return self.report_path_for_new_run(now).with_suffix(_SARIF_SUFFIX)
 
 
 def load_env_file(path: str = _DEFAULT_ENV_FILE) -> None:
@@ -99,12 +129,13 @@ def load_env_file(path: str = _DEFAULT_ENV_FILE) -> None:
         os.environ.setdefault(key.strip(), value)
 
 
-def load_settings() -> Settings:
+def load_settings(report_format: str = FORMAT_HTML) -> Settings:
     """Build Settings from `.env` and environment variables, then validate them.
 
     The key is read from whichever environment variable matches `HYDRA_LLM`
     (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`), so switching providers never
     requires touching this function, only the `HYDRA_LLM` value itself.
+    `report_format` comes from the command line, not the environment.
     """
 
     load_env_file(os.environ.get("HYDRA_ENV_FILE", _DEFAULT_ENV_FILE))
@@ -125,6 +156,7 @@ def load_settings() -> Settings:
         cache_file=os.environ.get("HYDRA_CACHE_FILE", ""),
         price_input_per_1k=_optional_float("HYDRA_PRICE_INPUT_PER_1K"),
         price_output_per_1k=_optional_float("HYDRA_PRICE_OUTPUT_PER_1K"),
+        report_format=report_format,
     )
     validate_settings(settings)
     return settings
@@ -139,6 +171,16 @@ def validate_settings(settings: Settings) -> None:
         raise ConfigError(
             f"HYDRA_LLM={settings.llm} needs {_API_KEY_ENV_VAR[settings.llm]} to be set "
             "(in the environment or in .env)"
+        )
+    if settings.report_format not in KNOWN_REPORT_FORMATS:
+        raise ConfigError(
+            f"report format {settings.report_format!r} is not one of "
+            f"{', '.join(KNOWN_REPORT_FORMATS)}"
+        )
+    if settings.writes_html and Path(settings.report_file).suffix == _SARIF_SUFFIX:
+        raise ConfigError(
+            f"HYDRA_REPORT_FILE={settings.report_file!r} names a SARIF file, "
+            "but this run also writes an HTML report there"
         )
 
 
