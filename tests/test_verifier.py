@@ -171,3 +171,106 @@ async def test_expect_header_missing_is_dropped_when_header_was_added() -> None:
         kept = await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
 
     assert kept == []
+
+
+def _refusing_server(request: httpx.Request) -> httpx.Response:
+    """A server that correctly turns away every anonymous request."""
+
+    return httpx.Response(401, json={"message": "Unauthorized"})
+
+
+async def _verify_one(handler, check: ProofCheck) -> list[Finding]:  # type: ignore[no-untyped-def]
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=True
+    ) as client:
+        return await Verifier(EventBus()).verify(_TARGET, [_finding(check)], client)
+
+
+@pytest.mark.parametrize("title", ["Missing Authentication", "Unauthorized Access"])
+async def test_401_reported_as_a_hole_is_dropped(title: str) -> None:
+    """The two false positives from the real run: a refusal is not a vulnerability."""
+
+    check = ProofCheck(method="GET", path="/workshop/api/shop/orders/1", expect_status=401)
+    finding = _finding(check)
+    finding.title = title
+    async with _client(_refusing_server) as client:
+        kept = await Verifier(EventBus()).verify(_TARGET, [finding], client)
+
+    assert kept == []
+    assert finding.verified is False
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        ProofCheck(method="GET", path="/x", expect_status=401, expect_contains="message"),
+        ProofCheck(method="GET", path="/x", expect_contains="Unauthorized"),
+        ProofCheck(method="GET", path="/x", expect_contains="message"),
+        ProofCheck(method="GET", path="/x", expect_header_missing="authorization"),
+        ProofCheck(method="GET", path="/x", expect_status=401, expect_header_missing="x-any"),
+    ],
+    ids=["status-and-text", "refusal-text", "neutral-text", "auth-header", "status-and-header"],
+)
+async def test_refusal_is_dropped_however_the_proof_words_it(check: ProofCheck) -> None:
+    assert await _verify_one(_refusing_server, check) == []
+
+
+async def test_403_is_dropped() -> None:
+    check = ProofCheck(method="GET", path="/admin", expect_status=403)
+
+    assert await _verify_one(lambda request: httpx.Response(403), check) == []
+
+
+async def test_refusal_text_in_a_200_page_is_dropped() -> None:
+    check = ProofCheck(
+        method="GET", path="/admin", expect_status=200, expect_contains="Login required"
+    )
+
+    assert await _verify_one(lambda _: httpx.Response(200, text="Login required"), check) == []
+
+
+async def test_leaked_database_error_is_not_mistaken_for_a_refusal() -> None:
+    leak = "Access denied for user 'root'@'localhost'"
+    check = ProofCheck(method="GET", path="/search?q='", expect_contains=leak)
+
+    assert len(await _verify_one(lambda _: httpx.Response(200, text=leak), check)) == 1
+
+
+async def test_missing_hardening_header_on_a_refusal_page_is_kept() -> None:
+    check = ProofCheck(method="GET", path="/", expect_header_missing="content-security-policy")
+
+    assert len(await _verify_one(_refusing_server, check)) == 1
+
+
+async def test_redirect_to_login_page_is_dropped() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/admin":
+            return httpx.Response(302, headers={"Location": "/login"})
+        return httpx.Response(200 if request.url.path == "/login" else 404)
+
+    check = ProofCheck(method="GET", path="/admin", expect_status=200)
+
+    assert await _verify_one(handler, check) == []
+
+
+async def test_status_only_proof_is_dropped_when_a_made_up_path_answers_the_same() -> None:
+    check = ProofCheck(method="GET", path="/admin", expect_status=200)
+
+    assert await _verify_one(lambda _: httpx.Response(200, text="app shell"), check) == []
+
+
+async def test_status_only_proof_is_kept_when_a_made_up_path_is_refused() -> None:
+    control_bodies: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/transfer":
+            return httpx.Response(200)
+        control_bodies.append(request.read())
+        return httpx.Response(404)
+
+    check = ProofCheck(
+        method="POST", path="/api/transfer", expect_status=200, json_body={"amount": -100}
+    )
+
+    assert len(await _verify_one(handler, check)) == 1
+    assert control_bodies == [b""], "the control must not carry the attack payload"
