@@ -19,6 +19,7 @@ from hydra.chaining import Chainer
 from hydra.core.config import DEMO_MODE_NOTICE, Settings
 from hydra.core.dedup import dedupe_by_check
 from hydra.core.events import EventBus
+from hydra.core.http_client import build_scoped_client
 from hydra.core.models import Chain, Finding, Target, TargetKind
 from hydra.core.scope import check_target
 from hydra.llm.client import LLMClient
@@ -31,9 +32,6 @@ from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
 from hydra.report import build_report
 from hydra.verify import Verifier
-
-# How long any single HTTP request may take, in seconds.
-_REQUEST_TIMEOUT = 10.0
 
 
 class Orchestrator:
@@ -118,7 +116,7 @@ class Orchestrator:
     async def _run_web_pipeline(self, target: Target) -> list[Finding]:
         """Run recon, the heads, then verification; return verified findings."""
 
-        async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, follow_redirects=True) as client:
+        async with build_scoped_client(self._bus, self._allow_list) as client:
             recon = await self._run_recon(target, client)
             candidates = dedupe_by_check(await self._run_heads(target, recon, client))
             return await Verifier(self._bus).verify(target, candidates, client)
@@ -133,7 +131,7 @@ class Orchestrator:
 
         recon = await scan_directory(target, self._bus)
         candidates = dedupe_by_check(await scan_for_secrets(recon, self._bus))
-        async with httpx.AsyncClient() as client:
+        async with build_scoped_client(self._bus, self._allow_list) as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
     async def _run_apk_pipeline(self, target: Target) -> list[Finding]:
@@ -145,7 +143,7 @@ class Orchestrator:
 
         recon = await inspect_apk(target, self._bus)
         candidates = dedupe_by_check(await scan_apk_exposure(recon, target.location, self._bus))
-        async with httpx.AsyncClient() as client:
+        async with build_scoped_client(self._bus, self._allow_list) as client:
             return await Verifier(self._bus).verify(target, candidates, client)
 
     async def _write_report(

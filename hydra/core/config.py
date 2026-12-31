@@ -29,6 +29,9 @@ _DEFAULT_DASHBOARD_HOST = "127.0.0.1"
 _DEFAULT_DASHBOARD_PORT = 8000
 _DEFAULT_ENV_FILE = ".env"
 
+# How long any single HTTP request to a target may take, in seconds.
+REQUEST_TIMEOUT_SECONDS = 10.0
+
 # Shown on every report and run banner produced with the mock model, so a
 # scripted demo can never be mistaken for a real assessment.
 DEMO_MODE_NOTICE = (

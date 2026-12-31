@@ -125,6 +125,10 @@ Loopback targets (`localhost`, `127.0.0.1`) are always allowed, because they
 can only be software on your own machine. Anything else must be listed in
 [`targets.yaml`](targets.yaml) by host. There is no bypass flag.
 
+The gate covers every request, not only the starting address. A path supplied by
+the model or a redirect that leads to another host is refused before it is sent,
+and the run logs a `scope.request_blocked` event.
+
 ```yaml
 allow:
   - http://localhost:3000

@@ -13,6 +13,7 @@ import httpx
 
 from hydra.core.events import EventBus
 from hydra.core.models import Target
+from hydra.core.scope import ScopeError
 
 # Common paths worth checking on almost any web target.
 _COMMON_PATHS = ("/", "/robots.txt", "/api", "/login", "/admin")
@@ -46,4 +47,7 @@ async def _path_exists(base: str, path: str, client: httpx.AsyncClient) -> bool:
         response = await client.get(url)
     except httpx.HTTPError:
         return False
+    except ScopeError:
+        # The path did respond: it redirected out of scope, and that hop was refused.
+        return True
     return response.status_code != httpx.codes.NOT_FOUND

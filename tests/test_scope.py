@@ -39,3 +39,15 @@ def test_file_target_must_exist(tmp_path) -> None:
     present = tmp_path / "app.apk"
     present.write_bytes(b"")
     check_target(Target(kind=TargetKind.APK, location=str(present)), allow_list=[])
+
+
+def test_host_hidden_behind_userinfo_is_refused() -> None:
+    """'localhost' here is a username; the real host is example.com."""
+
+    with pytest.raises(ScopeError):
+        check_target(_web("http://localhost:3000@example.com/"), allow_list=[])
+
+
+def test_invalid_url_is_refused() -> None:
+    with pytest.raises(ScopeError):
+        check_target(_web("http://localhost:not-a-port/"), allow_list=[])

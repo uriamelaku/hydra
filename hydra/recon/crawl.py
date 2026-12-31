@@ -17,6 +17,7 @@ import httpx
 
 from hydra.core.events import EventBus
 from hydra.core.models import Target
+from hydra.core.scope import ScopeError
 
 # How many pages to fetch at most. Keeps recon fast and bounded.
 _MAX_PAGES = 25
@@ -157,7 +158,7 @@ async def _fetch_html_limited(
     async with semaphore:
         try:
             response = await client.get(url)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, ScopeError):
             return None
     content_type = response.headers.get("content-type", "")
     if response.status_code != httpx.codes.OK or "html" not in content_type:

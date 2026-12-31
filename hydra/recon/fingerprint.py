@@ -14,6 +14,7 @@ import httpx
 
 from hydra.core.events import EventBus
 from hydra.core.models import Target
+from hydra.core.scope import ScopeError
 
 
 @dataclass(slots=True)
@@ -36,7 +37,7 @@ async def fingerprint(target: Target, bus: EventBus, client: httpx.AsyncClient) 
     await bus.emit("recon.fingerprint.started", f"fingerprinting {target.location}")
     try:
         response = await client.get(target.location)
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, ScopeError) as error:
         await bus.emit(
             "recon.fingerprint.unreachable",
             f"target unreachable: {error}",

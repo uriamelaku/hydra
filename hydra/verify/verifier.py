@@ -15,6 +15,7 @@ import httpx
 
 from hydra.core.events import EventBus
 from hydra.core.models import ApkCheck, FileCheck, Finding, ProofCheck, Target
+from hydra.core.scope import ScopeError
 
 
 class Verifier:
@@ -67,7 +68,11 @@ class Verifier:
     async def _http_still_matches(
         self, target: Target, check: ProofCheck, client: httpx.AsyncClient
     ) -> bool:
-        """Re-run an HTTP proof and report whether the response still matches."""
+        """Re-run an HTTP proof and report whether the response still matches.
+
+        The path comes from the model, so it can form an invalid URL or one that
+        points at another host. Neither is a proof, so the finding is dropped.
+        """
 
         try:
             response = await client.request(
@@ -76,7 +81,7 @@ class Verifier:
                 headers=check.headers,
                 json=check.json_body,
             )
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL, ScopeError):
             return False
         return _matches_response(check, response)
 
