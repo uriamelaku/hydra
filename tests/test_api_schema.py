@@ -10,8 +10,9 @@ import pytest
 from demo.vulnerable_app import app as demo_app
 from evals.score import load_planted
 from hydra.attackers.injection import InjectionAttacker
+from hydra.attackers.secrets import SecretsAttacker
 from hydra.core.config import Settings
-from hydra.core.events import EventBus
+from hydra.core.events import Event, EventBus
 from hydra.core.models import Target, TargetKind
 from hydra.core.orchestrator import Orchestrator
 from hydra.llm.mock_client import MockClient
@@ -166,3 +167,41 @@ def test_malformed_and_free_text_entries_are_skipped() -> None:
     )
     expected = [ApiEndpoint("GET", "/items", (EndpointInput("ok", "query"),))]
     assert parse_endpoints(document, _SCHEMA_URL) == expected
+
+
+@pytest.mark.parametrize(
+    ("route_count", "limits"),
+    [(200, []), (203, ["kept only 200 of 203 documented endpoints"])],
+)
+async def test_reaching_the_endpoint_limit_is_reported(route_count: int, limits: list[str]) -> None:
+    document = _document({f"/route{number}": {"get": {}} for number in range(route_count)})
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=document))
+    events: list[Event] = []
+    bus = EventBus()
+    bus.subscribe(events.append)
+    async with httpx.AsyncClient(transport=transport) as client:
+        endpoints = await discover_endpoints(_TARGET, bus, client)
+
+    assert len(endpoints) == 200
+    assert events[-1].data["limits"] == limits
+
+
+async def test_a_secret_inside_a_linked_script_reaches_the_heads_masked() -> None:
+    script = "a();" * 1000 + 'const apiKey = "sk_live_' + 'ABC123secret";'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/static/app.js":
+            return httpx.Response(200, text=script, headers={"content-type": "text/javascript"})
+        if request.url.path == "/":
+            page = '<script src="/static/app.js"></script>'
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        return httpx.Response(404)
+
+    settings = Settings("mock", "", "", "", "", "", "", 0, "")
+    orchestrator = Orchestrator(settings, EventBus(), MockClient(), [])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        recon = await orchestrator._run_recon(_TARGET, client)
+    prompt = SecretsAttacker().build_prompt(_TARGET, recon)
+
+    assert 'const apiKey = "sk_live_<redacted>"' in prompt
+    assert "ABC123secret" not in prompt

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from hydra.core.events import EventBus
+from hydra.core.events import Event, EventBus
 from hydra.core.http_client import build_scoped_client
 from hydra.core.models import Target, TargetKind
 from hydra.recon.api_schema import ApiEndpoint, EndpointInput
@@ -88,3 +88,39 @@ async def test_a_secret_cut_by_the_length_limit_is_still_masked() -> None:
         samples = await sample_responses(_TARGET, EventBus(), client, [], ["/config.json"])
 
     assert "hunter2" not in samples[0].snippet
+
+
+_SCRIPT_HEADERS = {"content-type": "application/javascript"}
+
+
+async def test_a_secret_deep_inside_a_script_is_shown_masked() -> None:
+    script = "a();" * 1000 + 'const apiKey = "sk_live_' + 'ABC123secret";' + "b();" * 1000
+    handler = httpx.Response(200, text=script, headers=_SCRIPT_HEADERS)
+    async with _client(lambda _: handler) as client:
+        samples = await sample_responses(_TARGET, EventBus(), client, [], ["/app.js"])
+
+    assert "sk_live_<redacted>" in samples[0].snippet
+    assert "ABC123secret" not in samples[0].snippet
+    assert len(samples[0].snippet) < 1000
+
+
+async def test_scripts_are_sampled_even_when_pages_fill_every_slot() -> None:
+    events: list[Event] = []
+    bus = EventBus()
+    bus.subscribe(events.append)
+    paths = [f"/page{number}" for number in range(30)] + ["/app.js"]
+    async with _client(lambda _: httpx.Response(200, text="ok")) as client:
+        samples = await sample_responses(_TARGET, bus, client, [], paths)
+
+    assert "/app.js" in [sample.path for sample in samples]
+    assert events[-1].data["limits"] == ["sampled only 15 of 30 readable paths"]
+
+
+async def test_no_limit_is_reported_when_everything_was_sampled() -> None:
+    events: list[Event] = []
+    bus = EventBus()
+    bus.subscribe(events.append)
+    async with _client(lambda _: httpx.Response(200, text="ok")) as client:
+        await sample_responses(_TARGET, bus, client, [], ["/"])
+
+    assert events[-1].data["limits"] == []
