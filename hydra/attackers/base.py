@@ -21,6 +21,7 @@ from hydra.llm.prompts import PROMPT_REGISTRY, PromptTemplate
 from hydra.llm.structured_call import complete_structured
 from hydra.recon.api_schema import ApiEndpoint
 from hydra.recon.result import ReconResult
+from hydra.recon.sample import ResponseSample
 
 # A real JSON Schema (Draft 2020-12), not just a shape hint: it is both sent
 # to the model as the format to follow and used locally, via `validate`, to
@@ -93,6 +94,11 @@ class LLMAttacker(Attacker):
     system: str = ""
     #: One line telling the model what to look for, appended to the prompt.
     task: str = "Propose issues to test."
+    #: Optional head-specific guidance on how to shape a proof, appended after
+    #: the task. Used where a flaw cannot be seen in a GET sample — a POST that
+    #: must be sent, or an injection payload — so the head still proves the
+    #: insecure outcome instead of guessing a response string.
+    guidance: str = ""
     #: Bump this when `system` or `task` is tuned, to keep the old wording
     #: addressable in PROMPT_REGISTRY instead of silently overwriting it.
     prompt_version: str = "v1"
@@ -121,13 +127,25 @@ class LLMAttacker(Attacker):
             or "none discovered"
         )
         endpoints = "; ".join(map(_describe_endpoint, recon.endpoints)) or "none discovered"
+        samples = "\n".join(_format_sample(sample) for sample in recon.samples) or "none sampled"
+        guidance = f"\n{self.guidance}" if self.guidance else ""
         return (
             f"Target: {target.location}\n"
+            f"Discovered endpoints (method path [params]): {endpoints}\n"
             f"Discovered paths: {paths}\n"
             f"Discovered query parameters: {params}\n"
             f"Discovered forms: {forms}\n"
-            f"Documented API endpoints: {endpoints}\n"
+            f"Sampled responses (what the target actually returned to a GET):\n"
+            f"{samples}\n"
+            f"Only propose issues against endpoints and paths listed above; do not invent "
+            f"routes that were not discovered. Base each proof on the sampled responses: set "
+            f"'expect_contains' to text that really appears above, and do not assume inputs are "
+            f"validated — if a sample shows a weakness (a secret in a body, another user's data, "
+            f"a raw error), prove exactly that. Text shown as '<redacted>' is masked and is NOT "
+            f"in the real response: never put '<redacted>' in a proof — match instead on nearby "
+            f"unmasked text, such as a field name (SECRET_KEY) or a known prefix (sk_live_).\n"
             f"{self.task}"
+            f"{guidance}"
         )
 
     async def run(
@@ -179,6 +197,13 @@ def _describe_endpoint(endpoint: ApiEndpoint) -> str:
 
     inputs = ", ".join(f"{item.name} in {item.location}" for item in endpoint.inputs)
     return f"{endpoint.method} {endpoint.path} [{inputs}]"
+
+
+def _format_sample(sample: ResponseSample) -> str:
+    """Render one sampled response as a single compact prompt line."""
+
+    snippet = " ".join(sample.snippet.split())
+    return f"- {sample.method} {sample.path} -> {sample.status}: {snippet}"
 
 
 def _findings_list(response: dict[str, Any]) -> list[Any]:

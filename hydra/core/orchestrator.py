@@ -32,6 +32,7 @@ from hydra.recon.apk import inspect_apk
 from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
 from hydra.recon.result import ReconResult
+from hydra.recon.sample import sample_responses
 from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
 from hydra.report import build_report, build_sarif
@@ -179,7 +180,8 @@ class Orchestrator:
         Crawling catches traditional sites whose surface is reachable by
         following links and forms. An API-only target has none, so its own
         schema supplies the endpoints and inputs. Common-path probing adds
-        well-known pages that nothing links to.
+        well-known pages that nothing links to. Finally each readable page is
+        sampled once, so the heads can base proofs on real response text.
         """
 
         fingerprint_result = await fingerprint(target, self._bus, client)
@@ -188,12 +190,21 @@ class Orchestrator:
         endpoints = await discover_endpoints(target, self._bus, client)
 
         merged_paths = list(dict.fromkeys(common_paths + crawl_result.paths))
+        documented_params = [
+            item.name
+            for endpoint in endpoints
+            for item in endpoint.inputs
+            if item.location == "query"
+        ]
+        merged_params = list(dict.fromkeys(crawl_result.query_params + documented_params))
+        samples = await sample_responses(target, self._bus, client, endpoints, merged_paths)
         return ReconResult(
             fingerprint=fingerprint_result,
             paths=merged_paths,
-            query_params=crawl_result.query_params,
+            query_params=merged_params,
             forms=crawl_result.forms,
             endpoints=endpoints,
+            samples=samples,
         )
 
     async def _run_heads(

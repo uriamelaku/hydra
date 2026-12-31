@@ -18,17 +18,32 @@ def _finding(finding_id: str, head: str, check: ProofCheck | None) -> Finding:
     )
 
 
-def test_two_heads_reporting_the_same_check_are_deduplicated() -> None:
+def test_one_head_repeating_the_same_check_is_deduplicated() -> None:
     check = ProofCheck(method="GET", path="/config.json", expect_status=200)
     findings = [
-        _finding("a-1", "auth", check),
-        _finding("secrets-1", "secrets", check),
+        _finding("data_exposure-1", "data_exposure", check),
+        _finding("data_exposure-2", "data_exposure", check),
     ]
 
     deduped = dedupe_by_check(findings)
 
     assert len(deduped) == 1
-    assert deduped[0].id == "a-1"  # first occurrence wins
+    assert deduped[0].id == "data_exposure-1"  # first occurrence wins
+
+
+def test_two_heads_reporting_the_same_check_are_both_kept() -> None:
+    """Different heads are distinct claims about one endpoint, not duplicates:
+    collapsing them would discard the specialist head's finding and its lens."""
+
+    check = ProofCheck(method="GET", path="/config.json", expect_status=200)
+    findings = [
+        _finding("auth-1", "auth", check),
+        _finding("data_exposure-1", "data_exposure", check),
+    ]
+
+    deduped = dedupe_by_check(findings)
+
+    assert {finding.head for finding in deduped} == {"auth", "data_exposure"}
 
 
 def test_distinct_checks_are_both_kept() -> None:
