@@ -70,3 +70,61 @@ async def test_missing_csp_is_reported_as_medium_severity() -> None:
     csp = next(f for f in findings if f.check.expect_header_missing == "content-security-policy")  # type: ignore[union-attr]
     assert csp.severity == Severity.MEDIUM
     assert csp.head == "security_headers"
+
+
+_ALL_HEADERS = {
+    "content-security-policy": "default-src 'self'",
+    "strict-transport-security": "max-age=63072000",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "geolocation=()",
+}
+
+
+async def _run_with_paths(recon: ReconResult, handler) -> list:  # type: ignore[no-untyped-def]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        return await SecurityHeadersAttacker().run(
+            _TARGET, recon, EventBus(), MockClient({}), client
+        )
+
+
+async def test_flags_a_header_the_root_sends_but_a_subpath_drops() -> None:
+    """A header present at the root but missing on /api is caught, unlike the root-only check."""
+
+    recon = ReconResult(
+        fingerprint=Fingerprint(reachable=True, status=200, headers=dict(_ALL_HEADERS)),
+        paths=["/", "/api"],
+    )
+    subpath_headers = {
+        name: value for name, value in _ALL_HEADERS.items() if name != "x-frame-options"
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers=subpath_headers)
+
+    findings = await _run_with_paths(recon, handler)
+
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.check.expect_header_missing == "x-frame-options"  # type: ignore[union-attr]
+    assert finding.check.path == "/api"  # type: ignore[union-attr]
+    assert "/api" in finding.title
+
+
+async def test_does_not_reflag_a_header_missing_on_the_root_everywhere() -> None:
+    """A header absent from the root is reported once, not again per discovered path."""
+
+    recon = ReconResult(
+        fingerprint=Fingerprint(reachable=True, status=200, headers={}),
+        paths=["/api", "/admin"],
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200)
+
+    findings = await _run_with_paths(recon, handler)
+
+    # Only the six root findings; nothing re-flagged on the sub-paths.
+    assert len(findings) == 6
+    assert all(f.check.path == "/" for f in findings)  # type: ignore[union-attr]
