@@ -102,7 +102,7 @@ The name: a Hydra attacks from many heads at once. Each head is an attack module
   └───────────────┘
         │
         ▼
-  report (HTML + attack-chain graph)
+  report (HTML + attack chains, and/or SARIF)
 
   ── throughout, every stage emits Events ──►  terminal view  &  web dashboard
 ```
@@ -122,6 +122,8 @@ hydra/
 │   │   ├── scope.py            # the scope gate: is this target authorized?
 │   │   ├── http_client.py      # the HTTP client that checks scope on every request
 │   │   ├── events.py           # Event types + an event bus the UI subscribes to
+│   │   ├── run.py              # shared wiring: the CLI and dashboard build a run the same way
+│   │   ├── dedup.py            # drop a proof the same head proposed twice
 │   │   ├── config.py           # load settings (model, keys, scope file)
 │   │   └── models.py           # shared dataclasses: Target, Finding, Chain, Severity
 │   │
@@ -135,13 +137,16 @@ hydra/
 │   │   ├── prompts.py          # a versioned registry of every head's (system, task)
 │   │   ├── usage.py            # token/cost accounting across either real provider
 │   │   ├── cache.py            # opt-in response cache (never wired in by default)
-│   │   └── mock_client.py      # scripted client for demos & tests (no API cost)
+│   │   ├── mock_client.py      # scripted client for demos & tests (no API cost)
+│   │   └── mock_scripts.py     # the canned responses the mock client returns
 │   │
 │   ├── recon/                  # discovery
 │   │   ├── fingerprint.py      # detect tech stack
 │   │   ├── surface.py          # probe a fixed set of common paths
 │   │   ├── crawl.py            # follow links/forms; discover paths, params, forms
 │   │   ├── api_schema.py       # read the target's OpenAPI/Swagger document: endpoints, inputs
+│   │   ├── sample.py           # GET each readable endpoint once; keep short, secret-masked snippets
+│   │   ├── result.py           # the bundled recon result handed to the heads
 │   │   ├── source.py           # list files to scan, for source-directory targets
 │   │   └── apk.py              # manifest/permission parsing via androguard, for APK targets
 │   │
@@ -165,6 +170,7 @@ hydra/
 │   │
 │   ├── report/
 │   │   ├── builder.py          # assemble the report model
+│   │   ├── sarif.py            # convert verified findings to a SARIF log for CI tools
 │   │   └── template.html       # the HTML template
 │   │
 │   ├── ui/                     # event subscribers that render (never drive logic)
@@ -176,7 +182,8 @@ hydra/
 │           └── index.html      # single-page dashboard (animation lives here)
 │
 ├── demo/
-│   └── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
+│   ├── vulnerable_app.py       # a local, intentionally vulnerable target for demos & tests
+│   └── generate_vulnerable_source.py  # writes the source-scan fixture (fake secrets, git-ignored)
 │
 ├── evals/
 │   ├── planted.yaml              # the list of known planted vulns we score against
@@ -333,7 +340,15 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
   hardened OpenAI and Anthropic clients (shared timeout + retry-on-transient-error).
 - ✅ API schema discovery: recon reads the target's own OpenAPI/Swagger document, so an
   API-only target (like the demo app, which links to nothing) still gives the heads its
-  routes and inputs. Documented endpoints are recorded, never called, during recon.
+  routes and inputs.
+- ✅ Response sampling: recon sends one GET to each documented GET endpoint and discovered
+  path, and gives the heads a short, secret-masked snippet to base proofs on. Documented
+  state-changing methods are recorded, never called, during recon.
+- ✅ SARIF export: `--format sarif` (or `both`) writes a SARIF 2.1.0 log for CI tools,
+  one file per run. Not yet uploaded to a real CI code-scanning service.
+- ✅ Scope on every request: model-supplied paths and redirect hops are checked before
+  they are sent, not only the starting address.
+- ✅ No empty proofs: a finding whose proof states no expected result is dropped.
 - ✅ Validate the model's structured output against the real schema it was asked to
   follow, self-correcting with retried feedback before only then logging a warning.
 - ✅ A versioned prompt registry, token/cost accounting, and an opt-in response cache —

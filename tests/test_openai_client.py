@@ -117,3 +117,12 @@ def _fake_http_response() -> Any:
     import httpx
 
     return httpx.Response(status_code=401, request=_fake_http_request())
+
+
+async def test_sends_temperature_zero_by_default() -> None:
+    create = AsyncMock(return_value=_FakeResponse('{"title": "ok"}'))
+    client = _client_with_fake_create(create)
+
+    await client.complete(system="s", user="u", schema=_schema())
+
+    assert create.call_args.kwargs["temperature"] == 0.0

@@ -16,3 +16,10 @@ class DataExposureAttacker(LLMAttacker):
         "evidence and a reproducible proof. You never invent results."
     )
     task = "Propose sensitive data exposure issues to test."
+    guidance = (
+        "When a sampled response reveals exposure (a config file with a SECRET_KEY "
+        "field, personal data in a body), set 'expect_contains' to a stable, unmasked "
+        "token from that sample — a field name such as 'SECRET_KEY', not a masked "
+        "value — so the proof reproduces against the real response."
+    )
+    prompt_version = "v2"

@@ -16,3 +16,10 @@ class SecretsAttacker(LLMAttacker):
         "a reproducible proof. You never invent results."
     )
     task = "Propose exposed secrets and credential leak issues to test."
+    guidance = (
+        "A sampled secret may appear masked (for example 'sk_live_<redacted>'). Set "
+        "'expect_contains' to the recognizable, non-masked prefix of the credential "
+        "(for example 'sk_live_' or 'AKIA'), never the masked placeholder, so the "
+        "proof matches the real, unmasked value the target still serves."
+    )
+    prompt_version = "v2"

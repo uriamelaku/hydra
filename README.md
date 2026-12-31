@@ -57,7 +57,7 @@ The name: a hydra attacks from many heads at once. Each head is a plug-in.
  auth   injection  secrets   data exposure   business logic      ← parallel (asyncio)
    └───┬───┴──────────┴───────────┴────────────────┘
        ▼
-  dedupe       ──► drop findings that share an identical proof with another
+  dedupe       ──► drop a proof the same head proposed twice
        ▼
   verify       ──► re-run each finding's proof; drop what doesn't reproduce
        │
@@ -65,7 +65,7 @@ The name: a hydra attacks from many heads at once. Each head is a plug-in.
   chain        ──► link verified findings into attack narratives
        │
        ▼
-  report       ──► HTML report with chains, findings, evidence and fixes
+  report       ──► HTML report with chains, findings, evidence and fixes (or SARIF)
 ```
 
 (For `source` and `apk` targets, recon and the single deterministic head
@@ -241,7 +241,7 @@ hydra/
 ├── llm/           the model layer — OpenAI + Anthropic clients, shared retry
 │                  decorator, schema validation with self-correction, a versioned
 │                  prompt registry, token/cost tracking, and an opt-in response cache
-├── recon/         fingerprint, surface probing, crawling, API schema reading, source + APK inspection
+├── recon/         fingerprint, surface probing, crawling, API schema reading, response sampling, source + APK inspection
 ├── attackers/     the heads — one file per attack class, all plug-ins
 │                  (two are deterministic and never call the model: source_secrets, apk_exposure)
 ├── verify/        re-runs proofs (HTTP, file, or APK manifest), drops anything unreproducible
@@ -259,7 +259,7 @@ Full design rationale lives in [`PLAN.md`](PLAN.md); coding conventions in
 ## Development
 
 ```bash
-pytest -q                       # tests (85+)
+pytest -q                       # tests
 ruff format . && ruff check .   # format + lint
 mypy hydra evals                # strict type-checking
 ```

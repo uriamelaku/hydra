@@ -30,6 +30,11 @@ _REQUEST_TIMEOUT_SECONDS = 30.0
 # How many times to try a request that fails with a transient error.
 _MAX_ATTEMPTS = 3
 
+# Sampling temperature. 0 makes a run as reproducible as the API allows, so the
+# same target yields the same findings instead of a different set each run —
+# which matters for a tool whose output is a security report, not prose.
+_DEFAULT_TEMPERATURE = 0.0
+
 # Failures worth retrying: the connection or the model itself is flaky, not
 # our request. A bad key or a malformed request (not in this tuple) retrying
 # can't fix, so those propagate immediately instead.
@@ -49,12 +54,14 @@ class OpenAIClient(LLMClient):
         model: str,
         api_key: str,
         timeout_seconds: float = _REQUEST_TIMEOUT_SECONDS,
+        temperature: float = _DEFAULT_TEMPERATURE,
         usage_tracker: UsageTracker | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("OPENAI_API_KEY is required to use the OpenAI model")
 
         self._model = model
+        self._temperature = temperature
         self._usage_tracker = usage_tracker
         self._client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds)
 
@@ -82,6 +89,7 @@ class OpenAIClient(LLMClient):
         response = await self._client.chat.completions.create(
             model=self._model,
             response_format={"type": "json_object"},
+            temperature=self._temperature,
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": _with_schema(user, schema)},

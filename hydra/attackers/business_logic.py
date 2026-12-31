@@ -16,3 +16,12 @@ class BusinessLogicAttacker(LLMAttacker):
         "reproducible proof. You never invent results."
     )
     task = "Propose business logic flaw issues to test."
+    guidance = (
+        "Focus on state-changing endpoints (POST, PUT, PATCH). Propose a proof that "
+        "supplies an abusive value in the query string — such as a negative or "
+        "absurd amount — and expects the request to be ACCEPTED (expect_status 200), "
+        "because the flaw is the missing validation. These responses are not sampled "
+        "above, so rely on the status; only add 'expect_contains' if you are sure of "
+        "the exact text the endpoint returns."
+    )
+    prompt_version = "v2"
