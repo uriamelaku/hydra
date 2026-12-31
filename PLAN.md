@@ -375,7 +375,7 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - ✅ Windows portability: project-owned HTML (dashboard page, report template, the
   report itself) is read/written with an explicit `encoding="utf-8"`, since Windows'
   default text encoding is the locale code page, not UTF-8.
-- Still open:
+- Still open (now organized, in order, into the acceleration plan in §13):
   - Confirming a real (non-mock) model run end-to-end (blocked so far only by sandbox
     network restrictions on api.openai.com — the plumbing is built and unit-tested;
     in progress locally).
@@ -414,3 +414,43 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - Exact OpenAI model per task (a cheaper model for routing, a stronger one for analysis?).
 - How far to push dynamic execution of web targets vs. request-level probing in week 1.
 - Report styling — plain and clean first; polish later.
+
+---
+
+## 13. Acceleration plan — galloping to the vision
+
+The skeleton runs end-to-end in demo mode. What turns it from *looks done* into the
+serious tool §1 describes is, in order: **prove it works, make it shine, then deepen
+it.** Stage 1 and stage 2 can run in parallel. Nothing merges to `main` without
+review, and every target still passes the scope gate (§8).
+
+### Stage 1 — make it real (prove detection)
+The headline number in §9 is still unmeasured: the demo score comes from scripted
+mock answers, so it proves only that the pipeline is wired, not that Hydra finds
+anything on its own. Stage 1 runs Hydra with a real model and records a real score.
+
+- **Measured on a hard practice target**, not only the demo app. A deliberately
+  vulnerable practice project lives in its own folder on the owner's machine (built
+  separately); its planted weaknesses are kept out of this repository, which is
+  public. The demo app stays as the fast, offline smoke test.
+- The run uses the owner's own API key, locally, and costs a few dollars — so it is
+  run by the owner, not from CI or a sandbox.
+- **Done when:** a real-model run produces a saved report and a score (found /
+  missed / false-positives, run time, estimated cost) against the practice target.
+
+### Stage 2 — make it shine (the demo, in parallel)
+The three §7/§9 "wow" items that were simplified during building, each independent
+and mergeable on its own:
+
+- Draw the attack-chain graph in the report, instead of the plain-text `A → B → C`.
+- Animate individual head and attack-arrow nodes in the live dashboard, not just
+  pipeline stages.
+- Record a run's event log and replay it, for a repeatable demo or a recorded video.
+- **Done when:** each of the three works and is merged separately.
+
+### Stage 3 — deepen it
+Once Hydra has proven itself and the demo shines:
+
+- Stronger, deeper attack heads, beyond today's breadth-first set.
+- One real, authorized external target — which needs explicit authorization first,
+  or the scope gate refuses it by design.
