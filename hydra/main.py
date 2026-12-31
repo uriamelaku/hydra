@@ -12,7 +12,13 @@ import argparse
 import asyncio
 import sys
 
-from hydra.core.config import ConfigError, Settings, load_settings
+from hydra.core.config import (
+    FORMAT_HTML,
+    KNOWN_REPORT_FORMATS,
+    ConfigError,
+    Settings,
+    load_settings,
+)
 from hydra.core.events import EventBus
 from hydra.core.models import Target, TargetKind
 from hydra.core.run import build_orchestrator
@@ -35,6 +41,12 @@ def _parse_args() -> argparse.Namespace:
         "--dashboard",
         action="store_true",
         help="serve the live web dashboard instead of printing to the terminal",
+    )
+    parser.add_argument(
+        "--format",
+        choices=KNOWN_REPORT_FORMATS,
+        default=FORMAT_HTML,
+        help="report format(s) to write (default: html)",
     )
     return parser.parse_args()
 
@@ -59,7 +71,7 @@ def main() -> None:
 
     args = _parse_args()
     try:
-        settings = load_settings()
+        settings = load_settings(report_format=args.format)
     except ConfigError as error:
         sys.exit(f"configuration error: {error}")
     target = Target(kind=TargetKind(args.kind), location=args.target)
