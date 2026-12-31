@@ -3,7 +3,8 @@
 A lone finding is one weakness; an attacker combines them. The chainer asks the
 model to link verified findings into ordered chains with a short narrative, then
 maps the referenced ids back to real findings. It never invents a finding: a
-chain can only reference findings that were already verified.
+chain can only reference findings that were already verified. Anything unverified
+is discarded on entry, so a false alarm can never be dressed up as an attack.
 """
 
 from __future__ import annotations
@@ -60,10 +61,11 @@ class Chainer:
         )
 
     async def chain(self, findings: list[Finding], llm: LLMClient) -> list[Chain]:
-        """Return attack chains built from the verified findings."""
+        """Return attack chains built from the verified findings, ignoring the rest."""
 
+        findings = [finding for finding in findings if finding.verified]
         if len(findings) < 2:
-            await self._bus.emit("chain.skipped", "need at least two findings to chain")
+            await self._bus.emit("chain.skipped", "need at least two verified findings to chain")
             return []
 
         await self._bus.emit("chain.started", f"chaining {len(findings)} finding(s)")
