@@ -414,3 +414,124 @@ Milestone: one command runs recon → one or two heads → verify → report, vi
 - Exact OpenAI model per task (a cheaper model for routing, a stronger one for analysis?).
 - How far to push dynamic execution of web targets vs. request-level probing in week 1.
 - Report styling — plain and clean first; polish later.
+
+---
+
+## 13. Honest review & roadmap: from "runs end-to-end" to "worth trusting"
+
+This section is a candid assessment written after reading the full codebase and
+after a real-model run (OpenAI, `gpt-4o-mini`) against a locally-hosted,
+intentionally-vulnerable OWASP-API-Top-10 practice API. It is the source of
+truth for *what to build next and in what order*. It replaces the scattered
+"still open" bullets in §10 with a prioritized plan.
+
+The verdict up front: **the architecture is good and mostly done; the testing
+depth is shallow, and depth — not structure — is what's missing.** Hydra today
+is an excellent single-request, unauthenticated scanner with a clean pipeline.
+A tool worth trusting has to log in, carry state across several steps, and never
+cry wolf. None of those three are true yet.
+
+### 13.1 What already works (do not rebuild)
+
+These are solid and should be treated as the stable base:
+
+- The **scope gate** (`core/scope.py` + `core/http_client.py`): checked on every
+  request and redirect hop, local-only by default, no bypass. Keep this exactly
+  as strict — every improvement below must still pass through it.
+- The **swappable LLM layer** (`llm/`): two real providers behind one interface,
+  shared retry, schema validation with self-correction, versioned prompt
+  registry, token/cost accounting, opt-in cache. This is production-grade
+  plumbing and is ready to carry heavier use.
+- The **deterministic heads** (`security_headers`, `source_secrets`,
+  `apk_exposure`): correct, fast, no model cost, re-verifiable. The right pattern
+  for any check with one well-defined answer.
+- **Event bus + two UIs, dedup, SARIF, per-run reports, demo-mode honesty.**
+  Clean separation; nothing here is holding the tool back.
+
+### 13.2 What the real run actually showed
+
+Run against the practice API with a real model, the output was:
+
+- **One arguably-real finding** (excessive data exposure in an order response).
+- **Two false positives**: endpoints that returned `401 Unauthorized` were
+  reported as "Missing Authentication" / "Unauthorized Access" findings. A `401`
+  is the server *correctly refusing* — reporting it as a hole is backwards.
+- Everything else was the deterministic `security_headers` head.
+- **Every genuinely interesting class the target is built to teach was missed** —
+  broken object/function-level authorization, mass assignment, JWT forgery,
+  SSRF, injection, rate-limiting — because all of them live behind a login and
+  require more than one request to prove.
+
+Two root causes explain almost all of this, and they drive the roadmap:
+
+1. **Hydra never authenticates.** The heads only ever see what an anonymous
+   visitor sees, so on any real app the entire authenticated surface — i.e. the
+   interesting part — is invisible, and what's left is public pages and refusals.
+2. **A "proof" is a single request, and "verified" only means "reproduced".**
+   The verifier (`verify/verifier.py`) re-sends the one request and checks the
+   status/body/header matched what the model predicted. It confirms the request
+   *reproduces*; it does **not** confirm the response *demonstrates a security
+   failure*. A model that predicts `401` gets its `401`, so the finding is
+   "verified" and kept. Reproducibility is not the same as vulnerability.
+
+### 13.3 The gaps, ranked by how much they matter
+
+| # | Gap | Why it matters | Rough size |
+|---|-----|----------------|-----------|
+| G1 | **No authentication / session state** | Without a login the whole authenticated surface is invisible; most real findings are unreachable. Foundational — unblocks G2, G5. | Large |
+| G2 | **Single-request proofs; no multi-step / stateful attacks** | BOLA, BFLA, mass assignment, password-reset abuse, SSRF, injection-then-read all need an ordered sequence (and often two identities). The `ProofCheck` model itself only holds one request. | Large |
+| G3 | **No false-positive discipline (reproduced ≠ vulnerable)** | The tool reports server refusals as holes. One false positive costs more trust than three real findings earn. Directly fixes what the real run got wrong. | Medium |
+| G4 | **Detection & precision are not measured on anything real** | `evals/` only scores the 7 planted bugs in the bundled demo, in mock mode — that proves wiring, not detection. "Measured, not vibes" (§9) isn't true yet on a real target, and false positives aren't counted at all. | Medium |
+| G5 | **Narrow vulnerability-class coverage** | Current heads are mostly single-request web issues. The API-Top-10 classes (object/function-level authz, mass assignment, JWT, SSRF, NoSQL/SQL, rate-limit, LLM prompt-injection) are mostly unreachable until G1+G2 land, then each is a small head. | Medium (incremental) |
+| G6 | **Chaining amplifies whatever it's given** | The chainer weaves *verified* findings into narratives — including false positives — making wrong results look more convincing. Mostly resolved for free once G3 stops false positives reaching it. | Small |
+| G7 | **Only one weak model, tried once, unmeasured** | `gpt-4o-mini` is cheap and is part of why the false positives happened. No strong-model run, no recorded cost/time/precision baseline. | Small–Medium |
+| G8 | **Cost & speed controls for heavier runs** | Usage is tracked but not bounded. Multi-step testing multiplies calls; needs a budget/cap and per-task model choice (cheap for routing, strong for judgment). | Medium |
+| G9 | **Presentation polish** | Attack-chain graphic (today a text arrow-chain), per-head live animation (today pipeline-stage animation), and run record/replay. Real but cosmetic. | Small each |
+| G10 | **Reliability against messy real targets** | Timeouts, partial responses, rate-limited/again targets, retries without hammering. Matters once pointed at real apps rather than the tidy demo. | Medium |
+
+### 13.4 Prioritized roadmap
+
+Ordered so each phase unlocks the next and so the trust-critical fix (G3) lands
+early. **Everything stays behind the scope gate and local-only by default.**
+
+**Phase 1 — Stop lying (G3, G6).** *Smallest, highest trust-per-unit-effort; do
+it first.* Before a finding can be kept, its proof must demonstrate a *failure*,
+not a refusal: at minimum, never keep a finding whose own proof expects a
+`401`/`403`/"unauthorized" outcome, and prefer a **control comparison** — the
+action succeeds where an anonymous or wrong-user request is refused. This single
+change would have dropped both false positives from the real run, and it stops
+the chainer from dressing them up. No new capability required.
+
+**Phase 2 — Log in (G1).** An auth step in recon that performs a configured
+register/login flow and an authenticated HTTP client that carries the resulting
+token/cookie, so heads can run both unauthenticated *and* as a real user. Keep
+it declarative and target-agnostic (a small auth profile per target), never
+hardcoded. This is the foundational unlock.
+
+**Phase 3 — Act in steps, as more than one identity (G2).** Generalize a proof
+from one `ProofCheck` into a short **ordered sequence** with value capture
+(capture a field from response N, reuse it in request N+1) and a notion of **two
+identities** (user A's resource, fetched as user B). This is the model-level
+change that makes BOLA, BFLA, mass assignment and reset-abuse *provable* instead
+of guessable. Depends on Phase 2.
+
+**Phase 4 — Measure, on something real (G4, G7).** Extend `evals/` to score
+against a real, authenticated known-holes target (its answer key kept **out of
+this public repo**), reporting found / missed **and false-positive count /
+precision**, plus time and cost — and run it with a strong model to set an
+honest baseline. This is how we'll know Phases 1–3 actually worked, and it keeps
+the project's "measured, not vibes" promise.
+
+**Phase 5 — Breadth (G5).** With auth + stateful proofs in place, add/strengthen
+one head per class: object- and function-level access control, mass assignment,
+JWT attacks (several are near-deterministic), SSRF (needs an out-of-band
+confirmation channel), NoSQL/SQL injection, rate-limiting. Each is a small file,
+so this phase is incremental and easy to parallelize or stop at any point.
+
+**Phase 6 — Make heavier runs cheap and reliable (G8, G10).** Per-task model
+selection, a run budget/cap, and resilience against messy targets (timeouts,
+backoff that doesn't hammer, partial data).
+
+**Phase 7 — Polish (G9).** Drawn attack-chain graph, per-head live animation,
+and event-log record/replay for demos. Deliberately last: it makes a good tool
+look good, but does nothing for a tool that isn't yet trustworthy.
