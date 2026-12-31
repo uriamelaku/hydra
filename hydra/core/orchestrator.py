@@ -26,7 +26,9 @@ from hydra.llm.usage import UsageTracker
 from hydra.recon.apk import inspect_apk
 from hydra.recon.crawl import crawl
 from hydra.recon.fingerprint import fingerprint
+from hydra.recon.openapi import discover_openapi
 from hydra.recon.result import ReconResult
+from hydra.recon.sample import sample_responses
 from hydra.recon.source import scan_directory
 from hydra.recon.surface import map_surface
 from hydra.report import build_report
@@ -177,13 +179,20 @@ class Orchestrator:
         fingerprint_result = await fingerprint(target, self._bus, client)
         common_paths = await map_surface(target, self._bus, client)
         crawl_result = await crawl(target, self._bus, client)
+        endpoints = await discover_openapi(target, self._bus, client)
 
-        merged_paths = list(dict.fromkeys(common_paths + crawl_result.paths))
+        endpoint_paths = [endpoint.path for endpoint in endpoints]
+        merged_paths = list(dict.fromkeys(common_paths + crawl_result.paths + endpoint_paths))
+        endpoint_params = [param.name for endpoint in endpoints for param in endpoint.params]
+        merged_params = list(dict.fromkeys(crawl_result.query_params + endpoint_params))
+        samples = await sample_responses(target, self._bus, client, endpoints, merged_paths)
         return ReconResult(
             fingerprint=fingerprint_result,
             paths=merged_paths,
-            query_params=crawl_result.query_params,
+            query_params=merged_params,
             forms=crawl_result.forms,
+            endpoints=endpoints,
+            samples=samples,
         )
 
     async def _run_heads(
